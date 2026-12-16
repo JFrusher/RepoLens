@@ -29,6 +29,7 @@ FEATURE_GROUPS = {
     "error handling": ["guard_to_logic", "error_uniformity", "comment_alignment"],
     "style spread": ["naming_entropy", "line_length_cv", "nesting_variance", "halstead_cv"],
     "structure": ["clone_fraction", "orphan_ratio", "glue_prevalence"],
+    "git history": ["repo_diff_size_median", "repo_large_commit_fraction"],
 }
 TRAILER = re.compile(
     r"co-authored-by:.*(claude|copilot|codex|cursor|gemini|aider)|generated with .*(claude|codex)",
@@ -361,3 +362,138 @@ def onset_test(results: list[dict], window: float = 0.1, draws: int = 5000, seed
         "null_mean": float(null.mean()),
         "p_value": float((1 + (null >= observed).sum()) / (draws + 1)),
     }
+
+
+def _git(repo_dir: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repo_dir), *args], capture_output=True, text=True, check=True
+    ).stdout
+
+
+def added_files(repo_dir: Path) -> dict[str, tuple[int, bool]]:
+    """Path -> (time, AI-trailer flag) of the commit that first added each file."""
+    meta = {}
+    for entry in _git(repo_dir, "log", "--format=%H%x01%ct%x01%B%x00").split("\x00"):
+        if entry.strip():
+            sha, ts, msg = entry.strip().split("\x01", 2)
+            meta[sha] = (int(ts), bool(TRAILER.search(msg)))
+    added: dict[str, tuple[int, bool]] = {}
+    for block in _git(
+        repo_dir, "log", "--no-renames", "--diff-filter=A", "--name-only", "--format=%x01%H"
+    ).split("\x01")[1:]:
+        sha, *paths = block.strip().split("\n")
+        for p in filter(None, paths):
+            if p not in added or meta[sha][0] < added[p][0]:
+                added[p] = meta[sha]
+    return added
+
+
+def origin_test(rows: list[dict], repos_root: Path, min_files: int = 3) -> dict:
+    """Era-controlled test inside hybrid repos: files first added in AI-trailer commits versus
+    files added before the first trailer, from the same project and period. The control splits
+    every human repo's files at the median add time (early vs late); it should show no gap.
+    """
+    table = by_repo(rows)
+
+    def gap(repo: str, grouper) -> float | None:
+        name = repo.split("/", 1)[1]
+        added = added_files(repos_root / repo.split("/", 1)[0] / name)
+        a, b = [], []
+        for r in table[repo]:
+            rel = r["path"].split(f"{name}/", 1)[-1]
+            if rel in added and (g := grouper(added, rel)) is not None:
+                (a if g else b).append(r["p_ai_generated"])
+        return float(np.mean(a) - np.mean(b)) if min(len(a), len(b)) >= min_files else None
+
+    def trailer_group(added, rel):
+        first = min((t for t, ai in added.values() if ai), default=None)
+        if first is None:
+            return None
+        t, ai = added[rel]
+        return True if ai else (False if t < first else None)
+
+    def late_group(added, rel):
+        return added[rel][0] > float(np.median([t for t, _ in added.values()]))
+
+    out = {}
+    for name, label, grouper in (
+        ("hybrid_trailer_vs_pre", "hybrid", trailer_group),
+        ("human_late_vs_early", "human", late_group),
+    ):
+        d = np.array(
+            [g for r in table if r.startswith(label + "/") and (g := gap(r, grouper)) is not None]
+        )
+        rng = np.random.default_rng(0)
+        means = [rng.choice(d, len(d)).mean() for _ in range(5000)]
+        out[name] = {
+            "repos": len(d),
+            "mean_gap": float(d.mean()),
+            "ci95": [float(np.quantile(means, 0.025)), float(np.quantile(means, 0.975))],
+            "median_gap": float(np.median(d)),
+            "share_positive": float((d > 0).mean()),
+            "p_value": float(stats.wilcoxon(d, alternative="greater").pvalue),
+        }
+    return out
+
+
+KINEMATIC_KEYS = (
+    "commits",
+    "span_days",
+    "burstiness",
+    "mean_gap_seconds",
+    "diff_size_mean",
+    "diff_size_median",
+    "diff_size_p90",
+    "large_commit_fraction",
+    "revert_commits",
+    "files_created",
+    "rapid_patch_rate",
+)
+
+
+def kinematics(cohort_roots: dict[str, Path], max_commits: int = 300) -> list[dict]:
+    """Git kinematics from `repolens analyze` for every clone under `<root>/<label>/<repo>`."""
+    out = []
+    for cohort, root in cohort_roots.items():
+        for label_dir in sorted(p for p in Path(root).iterdir() if p.is_dir()):
+            for repo in sorted(label_dir.iterdir()):
+                run = subprocess.run(
+                    [binary(), "analyze", str(repo), "--format", "json"]
+                    + ["--max-commits", str(max_commits)],
+                    capture_output=True,
+                    text=True,
+                )
+                if run.returncode:
+                    raise RuntimeError(f"analyze {repo} failed: {run.stderr.strip()}")
+                out.append(
+                    {"cohort": cohort, "label": label_dir.name, "repo": repo.name}
+                    | json.loads(run.stdout)["git"]["kinematics"]
+                )
+    return out
+
+
+def git_signal_aucs(kin: list[dict]) -> dict[str, dict[str, float]]:
+    """Per kinematic: AI-vs-human AUC (matched, held-out) and human-cohort drift AUCs.
+
+    A usable signal separates AI from human in both corpora yet sits near 0.5 in the drift columns
+    (human 2014-18, and trailer-free 2023-24, each against held-out human 2019-22).
+    """
+
+    def vals(cohort: str, label: str, key: str) -> np.ndarray:
+        return np.array([r[key] for r in kin if r["cohort"] == cohort and r["label"] == label])
+
+    def auc(a: np.ndarray, b: np.ndarray) -> float:
+        return float(roc_auc_score([1] * len(a) + [0] * len(b), np.r_[a, b]))
+
+    out = {}
+    for k in KINEMATIC_KEYS:
+        ref = vals("heldout", "human", k)
+        out[k] = {
+            "matched_ai_vs_human": auc(
+                vals("matched", "ai_generated", k), vals("matched", "human", k)
+            ),
+            "heldout_ai_vs_human": auc(vals("heldout", "ai_generated", k), ref),
+            "eraA_vs_human_2019_22": auc(vals("eraA", "human", k), ref),
+            "eraC_vs_human_2019_22": auc(vals("eraC", "human", k), ref),
+        }
+    return out

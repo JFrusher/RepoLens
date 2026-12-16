@@ -1,0 +1,43 @@
+name: RepoLens
+description: Style and structure analysis. Uploads SARIF to code scanning and comments a diff summary on pull requests.
+inputs:
+  model:
+    description: Path to a trained model JSON (relative to the workspace). Empty uses the built-in, unvalidated prior.
+    default: ""
+  upload-sarif:
+    description: Upload SARIF to GitHub code scanning (needs `security-events: write`).
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@stable
+    - name: Build repolens
+      shell: bash
+      run: cargo build --release --manifest-path "${{ github.action_path }}/Cargo.toml"
+    - name: Analyze
+      shell: bash
+      env:
+        MODEL: ${{ inputs.model }}
+      run: |
+        args=()
+        [ -n "$MODEL" ] && args+=(--model "$MODEL")
+        "${{ github.action_path }}/target/release/repolens" analyze . "${args[@]}" --format sarif --out repolens.sarif
+    - name: Upload SARIF
+      if: inputs.upload-sarif == 'true'
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: repolens.sarif
+    - name: Comment on pull request
+      if: github.event_name == 'pull_request'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        MODEL: ${{ inputs.model }}
+        BASE_REF: ${{ github.base_ref }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: |
+        args=()
+        [ -n "$MODEL" ] && args+=(--model "$MODEL")
+        git fetch --no-tags --depth=1 origin "$BASE_REF"
+        "${{ github.action_path }}/target/release/repolens" diff . --base "origin/$BASE_REF" "${args[@]}" --format markdown --out repolens-diff.md
+        gh pr comment "$PR_NUMBER" --edit-last --create-if-none --body-file repolens-diff.md

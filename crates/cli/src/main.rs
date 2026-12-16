@@ -1,6 +1,7 @@
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
-use repolens::{diff, manifest, pipeline, prior, report};
+use repolens::{diff, html, manifest, pipeline, prior, report, sarif};
+use repolens_features::RepoContext;
 use repolens_stats::Model;
 use std::path::{Path, PathBuf};
 
@@ -20,6 +21,10 @@ enum Format {
     Json,
     Markdown,
     Table,
+    /// SARIF 2.1.0 for code-scanning UIs (`analyze` only).
+    Sarif,
+    /// Self-contained HTML page (`analyze` only).
+    Html,
 }
 
 #[derive(Subcommand)]
@@ -98,13 +103,19 @@ fn run() -> Result<()> {
         } => {
             let model = load_model(model.as_deref())?;
             let (sources, skipped) = pipeline::collect_dir(&path)?;
-            let analysis = pipeline::analyze_sources(sources, skipped, &model)?;
-            let git = report::open_git(&path, max_commits)?;
+            let git = report::open_git(&path, max_commits)?.with_context(|| {
+                format!("{} has no git history; the model needs it", path.display())
+            })?;
+            let context = RepoContext::from_kinematics(&git.history.kinematics);
+            let analysis = pipeline::analyze_sources(sources, skipped, &model, context)?;
+            let git = Some(git);
             let r = report::build(&path.display().to_string(), analysis, &model, git.as_ref())?;
             let text = match format {
                 Format::Json => serde_json::to_string_pretty(&r)? + "\n",
                 Format::Markdown => report::render_markdown(&r),
                 Format::Table => report::render_table(&r),
+                Format::Sarif => serde_json::to_string_pretty(&sarif::render(&r))? + "\n",
+                Format::Html => html::render(&r),
             };
             emit(&text, out.as_deref())
         }
@@ -139,6 +150,7 @@ fn run() -> Result<()> {
                 Format::Json => serde_json::to_string_pretty(&d)? + "\n",
                 Format::Markdown => diff::render_markdown(&d),
                 Format::Table => diff::render_table(&d),
+                Format::Sarif | Format::Html => bail!("diff supports json, markdown and table"),
             };
             emit(&text, out.as_deref())
         }

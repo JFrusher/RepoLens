@@ -71,7 +71,8 @@ Repo-grouped 5-fold CV, matched corpus, `python3 -m repolens_eval cv`:
 | ECE | 0.025 | 0.017 |
 | accuracy (3-way, chance 0.33) | 0.38 | 0.45 |
 
-The trained model is `models/matched-v1.json` (fit on all 177 repos; use with `--model`).
+This document describes the style-only (16-feature) model, which has been superseded by
+`models/matched-v2.json` (18 inputs, adds two git signals); see `docs/analysis-results.md`.
 
 ## What this does and does not show
 

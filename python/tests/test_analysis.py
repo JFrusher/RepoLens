@@ -1,6 +1,13 @@
 import numpy as np
 
-from repolens_eval.analysis import onset_test, permutation_test, power_curve, repo_table
+from repolens_eval.analysis import KINEMATIC_KEYS as _KEYS  # noqa: E402
+from repolens_eval.analysis import (
+    git_signal_aucs,
+    onset_test,
+    permutation_test,
+    power_curve,
+    repo_table,
+)
 
 FEATS = {"p_logic": 0.5}
 
@@ -58,3 +65,15 @@ def test_onset_test_detects_shifts_after_onset():
     out = onset_test(results, draws=500)
     assert out["observed_share"] == 1.0
     assert out["p_value"] < 0.01
+
+
+def test_git_signal_aucs_flags_a_separating_signal():
+    kin = []
+    for cohort in ("matched", "heldout", "eraA", "eraC"):
+        for i in range(5):
+            human = {"cohort": cohort, "label": "human", "repo": f"h{i}"}
+            ai = {"cohort": cohort, "label": "ai_generated", "repo": f"a{i}"}
+            kin += [human | dict.fromkeys(_KEYS, i), ai | dict.fromkeys(_KEYS, i + 10)]
+    out = git_signal_aucs(kin)["diff_size_median"]
+    assert out["matched_ai_vs_human"] == 1.0
+    assert out["eraA_vs_human_2019_22"] == 0.5

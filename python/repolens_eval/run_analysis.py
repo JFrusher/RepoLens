@@ -6,6 +6,7 @@ Expected inputs (all produced by earlier steps, see docs/analysis-results.md):
   <matched_root>/corpus.json    commit counts per repo; <matched_root>/hybrid/* are git clones
   <lolo_json>                   leave-one-language-out result from `cv.leave_group_out`
   <unmatched_features>          per-file features of the first, unmatched corpus (JSON list)
+  <kinematics_json>             `repolens_eval kinematics` output for all four corpora
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ def run(
     matched_root: Path,
     lolo_json: Path,
     unmatched_features: Path,
+    kinematics_json: Path,
     out_dir: Path,
 ) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -72,6 +74,9 @@ def run(
         | {k: v for k, v in cohorts.items() if v is not reference}
     )
 
+    res["git_signals"] = an.git_signal_aucs(json.loads(kinematics_json.read_text()))
+    res["origin"] = an.origin_test(oof, matched_root)
+
     # Trailer onset on real histories.
     hybrids = sorted((matched_root / "hybrid").iterdir())
     with ThreadPoolExecutor(6) as ex:
@@ -85,12 +90,15 @@ def run(
         {"repo": r[1], "label": r[0], "language": r[2], "features": r[3]}
         for r in json.loads(unmatched_features.read_text())
     ]
-    matched_auc = an.feature_auc_ci(oof)
     unmatched_auc = {k: v["auc"] for k, v in an.feature_auc_ci(unmatched, draws=2).items()}
+    # The first corpus predates the git inputs, so the comparison covers style features only.
+    matched_auc = {k: v for k, v in an.feature_auc_ci(oof).items() if k in unmatched_auc}
     by_lang = {}
     for lang in fig.LANG_MARKER:
         sub = [r for r in oof if r["language"] == lang]
-        by_lang[lang] = {k: v["auc"] for k, v in an.feature_auc_ci(sub, draws=2).items()}
+        by_lang[lang] = {
+            k: v["auc"] for k, v in an.feature_auc_ci(sub, draws=2).items() if k in unmatched_auc
+        }
     fig.forest(matched_auc, unmatched_auc, by_lang, out_dir)
     fig.embedding(oof, out_dir)
     fig.timelines(found, out_dir)

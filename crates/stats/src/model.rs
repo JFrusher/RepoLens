@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 pub const REGIMES: [&str; 3] = ["human", "ai_generated", "hybrid"];
-const MODEL_VERSION: u32 = 2;
+const MODEL_VERSION: u32 = 3;
 const INFER_ITERS: usize = 300;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

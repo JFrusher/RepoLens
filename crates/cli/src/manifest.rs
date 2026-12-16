@@ -6,8 +6,10 @@
 
 use crate::pipeline::{SourceFile, analyze_sources};
 use crate::prior::default_model;
+use crate::report::open_git;
 use anyhow::{Context, Result, bail, ensure};
-use repolens_features::FEATURE_NAMES;
+use rayon::prelude::*;
+use repolens_features::{FEATURE_NAMES, RepoContext};
 use repolens_stats::{Model, REGIMES, TrainConfig, TrainRow};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -72,6 +74,18 @@ pub fn featurize(manifest: &Path, rows: &[Row], model: &Model) -> Result<Vec<Fea
     for (i, r) in rows.iter().enumerate() {
         by_repo.entry(r.repo.as_str()).or_default().push(i);
     }
+    // Walking history dominates the cost, so it runs for all repos in parallel up front.
+    let contexts: HashMap<&str, RepoContext> = by_repo
+        .par_iter()
+        .map(|(repo, idx)| {
+            let first = base.join(&rows[idx[0]].path);
+            let git = open_git(first.parent().context("file has no directory")?, 300)?
+                .with_context(|| {
+                    format!("repo {repo}: no git history next to {}", first.display())
+                })?;
+            Ok((*repo, RepoContext::from_kinematics(&git.history.kinematics)))
+        })
+        .collect::<Result<_>>()?;
     let mut out = vec![];
     let mut skipped = 0;
     for (repo, idx) in by_repo {
@@ -86,7 +100,8 @@ pub fn featurize(manifest: &Path, rows: &[Row], model: &Model) -> Result<Vec<Fea
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        let a = analyze_sources(sources, vec![], model).with_context(|| format!("repo {repo}"))?;
+        let a = analyze_sources(sources, vec![], model, contexts[repo])
+            .with_context(|| format!("repo {repo}"))?;
         let by_path: HashMap<&str, usize> = a
             .parsed
             .iter()
@@ -177,12 +192,15 @@ mod tests {
     #[test]
     fn featurized_rows_follow_manifest_order_across_repos() {
         let d = tempfile::tempdir().unwrap();
-        for (f, body) in [
-            ("a.py", "def a():\n    return 1\n"),
-            ("b.py", "def b():\n    return 2\n"),
-        ] {
-            std::fs::write(d.path().join(f), body).unwrap();
-        }
+        repolens_features::git::testutil::commit(
+            d.path(),
+            &[
+                ("a.py", "def a():\n    return 1\n"),
+                ("b.py", "def b():\n    return 2\n"),
+            ],
+            "init",
+            1_700_000_000,
+        );
         let m = d.path().join("m.csv");
         // Interleaved repos: rows 0 and 2 belong to repo z, row 1 to repo a.
         std::fs::write(

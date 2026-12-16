@@ -1,80 +1,137 @@
 # Statistical analysis of the matched corpus
 
-Reproduce: `python -m repolens_eval stats ...` (see `python/repolens_eval/run_analysis.py`).
-Raw numbers: `docs/figures/analysis/analysis-results.json`. Install extras with `pip install -e python[stats]`.
+Reproduce: `python -m repolens_eval stats ...` (see `python/repolens_eval/run_analysis.py`);
+kinematics come from `python -m repolens_eval kinematics`. Install extras with
+`pip install -e python[stats]`. Raw numbers: `docs/figures/analysis/analysis-results.json`.
 
 Corpus: 177 matched repos (59 per class), plus a frozen held-out set of 84 repos (28 per class,
-disjoint, scored by the frozen `models/matched-v1.json`). Labels come from commit trailers, so
-"AI" means *disclosed* AI use. Human repos pre-date 2022-11-30; AI repos are 2025+. **Era remains
-confounded with label**, see the placebo test below.
+disjoint, scored by the frozen `models/matched-v2.json`). Labels come from commit trailers, so
+"AI" means *disclosed* AI use. Human repos pre-date 2022-11-30; AI repos are 2025+. **Era is
+confounded with label.** The era placebo and the within-repo test below probe that, and the
+within-repo test is the more worrying result.
+
+The model has 18 inputs: 16 style features plus two repo-level git signals (median diff size,
+large-commit fraction). Numbers below are for this model; the earlier style-only model scored 0.638
+file-level CV and 0.618 held-out (`docs/matched-corpus-results.md`).
 
 ## Does it beat chance, and does it hold out?
 
 | Test | Macro ROC-AUC (95% repo-bootstrap) | Human / AI / hybrid | Accuracy |
 |---|---|---|---|
-| CV, files | 0.638 (0.596–0.675) | 0.72 / 0.62 / 0.58 | 0.447 |
-| CV, repos (mean of file probs) | 0.745 (0.701–0.795) | 0.879 / 0.696 / 0.661 | 0.531 |
-| Held-out, files | 0.618 (0.569–0.671) | 0.669 / 0.575 / 0.611 | 0.429 |
-| Held-out, repos | 0.743 (0.673–0.807) | 0.853 / 0.658 / 0.719 | 0.571 |
+| CV, files | 0.707 (0.647–0.755) | 0.859 / 0.708 / 0.554 | 0.507 |
+| CV, repos (mean of file probs) | 0.743 (0.694–0.789) | 0.873 / 0.723 / 0.631 | 0.554 |
+| Held-out, files | 0.786 (0.726–0.841) | 0.886 / 0.772 / 0.701 | 0.571 |
+| Held-out, repos | 0.764 (0.694–0.828) | 0.849 / 0.772 / 0.670 | 0.548 |
 
-Held-out matches CV, so CV optimism is small. Repo-label permutation (2000 shuffles): null mean
-0.501, 95th percentile 0.535, observed 0.638, p = 0.0005 (figure 10).
+Held-out is at least as good as CV, so CV is not optimistic. Repo-label permutation (2000
+shuffles): null mean 0.501, 95th percentile 0.558, observed 0.707, p = 0.0005 (figure 10).
 
-## Which features carry it
+**Calibration got worse with the git inputs.** File-level ECE rose from 0.017 (style only) to
+0.054 in CV, and per-language ECE for the large languages is now 0.05–0.15 (figure 12). Treat the
+probabilities as ranking scores more than as calibrated frequencies.
+
+## Which inputs carry it
 
 GEE (binomial, independence working correlation, repo-clustered robust SEs), odds ratio per SD,
 AI vs human, Benjamini–Hochberg adjusted:
 
-| Feature | OR | p (BH) |
+| Input | OR | p (BH) |
 |---|---|---|
+| repo_diff_size_median | 11.8 | 2e-7 |
+| repo_large_commit_fraction | 9.9 | 1e-3 |
 | guard_to_logic | 1.92 | 3e-5 |
-| halstead_cv | 1.78 | 3e-7 |
-| naming_entropy | 1.77 | 3e-6 |
+| halstead_cv | 1.78 | 2e-7 |
+| naming_entropy | 1.77 | 2e-6 |
 | p_guard | 1.70 | 2e-4 |
-| p_comment | 1.58 | 0.025 |
+| p_comment | 1.58 | 0.02 |
 | nesting_variance | 1.47 | 6e-4 |
 | glue_prevalence | 1.40 | 2e-4 |
 | comment_alignment | 1.17 | 0.02 |
-| orphan_ratio | 0.79 | 0.045 |
-| clone_fraction | 0.77 | 0.009 |
-| p_logic | 0.63 | 6e-5 |
+| orphan_ratio | 0.79 | 0.04 |
+| clone_fraction | 0.77 | 8e-3 |
+| p_logic | 0.63 | 5e-5 |
 
-Not significant: p_import, error_uniformity, line_length_cv, p_boilerplate, p_literal.
-Ablation (boosted model, macro AUC 0.693 with all features): composition alone 0.667, structure
-0.604, error handling 0.621, style spread 0.585; dropping any single group costs ≤ 0.033.
-Composition carries the most signal (figure 11).
+Not significant: p_import, error_uniformity, line_length_cv, p_boilerplate, p_literal. The two git
+odds ratios are huge because they are constant within a repo; the cluster-robust SEs account for
+that, but they are effectively repo-level contrasts.
+
+Ablation with a boosted model (macro AUC 0.661 with everything): composition alone 0.667, git
+history alone 0.640, structure 0.604, error handling 0.621, style spread 0.585. Dropping the git
+group *raises* the boosted model to 0.693: trees can memorise repos through repo-constant inputs.
+The regularised logistic classifier does not have that problem (figure 11).
+
+## Git signals: how they were chosen
+
+Per-repo kinematics, AUC of AI vs human, and drift AUC of human cohorts from other eras against
+held-out human 2019–22:
+
+| Signal | AI vs human (matched) | AI vs human (held-out) | human 2014–18 | trailer-free 2023–24 |
+|---|---|---|---|---|
+| diff_size_median | 0.84 | 0.86 | 0.53 | 0.52 |
+| large_commit_fraction | 0.83 | 0.79 | 0.38 | 0.52 |
+| diff_size_p90 | 0.77 | 0.75 | 0.44 | 0.54 |
+| span_days | 0.10 | 0.15 | 0.41 | 0.30 |
+| mean_gap_seconds | 0.12 | 0.19 | 0.34 | 0.34 |
+| commits | 0.41 | 0.37 | 0.56 | 0.50 |
+
+The first two separate classes in both corpora and do not drift across human eras, so they were
+used. Span, gaps and commit count separate classes but also drift (repo age), so they were rejected.
+In a repo-level logistic check, style features alone scored 0.780 on held-out repos and style plus
+the two git signals 0.830; the paired gain was +0.049 (bootstrap CI 0.014–0.089).
 
 ## Era placebo
 
-Repo-level mean P(AI): human 2019–22 0.283 (reference), human 2014–18 0.282 (AUC vs reference
-0.507, p 0.93), trailer-free 2023–24 0.273 (AUC 0.475, p 0.75). Held-out hybrid 0.343 and AI
-0.354 separate from the reference (AUC 0.78 and 0.77). No measurable drift across human
-cohorts. The 2023–24 cohort may contain undisclosed AI, so this bounds drift from above only.
+Repo-level mean P(AI): human 2019–22 0.185 (reference), human 2014–18 0.162 (AUC vs reference
+0.50), trailer-free 2023–24 0.178 (0.50, p 0.99). Held-out hybrid 0.348 and AI 0.439 separate
+(AUC 0.78 and 0.87). No measurable score drift across human cohorts. The 2023–24 cohort may contain
+undisclosed AI, so this bounds drift from above only.
+
+## Within-repo test: the unfavourable result
+
+Era is held fixed by comparing files inside one hybrid repo: files first added in AI-trailer
+commits versus files added before the first trailer (18 repos with at least 3 files each side).
+Mean gap in P(AI): **−0.004, 95% CI −0.022 to +0.013** (p = 0.62). The control (late vs early files
+in human repos, 50 repos) is also null (−0.004, CI −0.016 to +0.007).
+
+For the style-only model the human-to-AI gap in mean file P(AI) was 0.074, so a file-level
+difference of that size is excluded. The current model's class gap is larger (0.18 vs 0.43), but
+that includes the repo-constant git inputs, which this test cannot probe.
+
+So the *file-level style* signal does not tell a trailer-added file from an earlier file in the same
+project. What separates the classes appears to be project-level: domain, ecosystem, and working
+style (the git signals). The hybrid repos are also mostly tools built around coding agents, and
+"pre-onset" files there may be AI-written without a trailer. Neither explanation is tested here.
 
 ## Git timeline
 
 Of 59 hybrid repos, 49 had a trailer inside the 300-commit window and style shifts. Share of
-detected shifts landing within 10% of history after the first trailer: 0.150 vs 0.099 under
-random placement, p = 0.0036. Significant but weak; most shifts are unrelated to AI onset.
+detected shifts landing within 10% of history after the first trailer: 0.150 vs 0.099 under random
+placement, p = 0.0036. Significant but weak.
 
-## Power and calibration
+## Per-function attribution
 
-At the observed effect, human-vs-AI is detected with probability 0.76 at 5 repos per class, 0.96
-at 8, 0.998 at 12. Confidence is well calibrated by repo size (ECE 0.014–0.029) and for the main
-languages (ECE ≈ 0.04–0.06). It is worse for tsx (0.12), and the c, cpp and java slices are
-2–7 repos each, so ignore them.
+Every function of at least 8 lines in the held-out repos (51k functions; the 31k from human and
+AI repos were used for the test) was scored by re-parsing it standalone with the frozen
+style-only model. AI-vs-human AUC is **0.534 (repo-bootstrap CI 0.44–0.66)**, falling from 0.55 for
+8–14 line functions to 0.52 for 30+ lines. That is indistinguishable from chance, so the feature
+is shipped as experimental and the report says so. Not re-run with the v2 model; functions inherit
+their file's git inputs, which are constant within a repo and so add no function-level signal.
 
-Leave-one-language-out (file-level macro AUC on the held-out language): go 0.548, javascript
-0.615, python 0.65, rust 0.63, typescript 0.709, tsx 0.761. Java (0.285, 4 repos) is too small
-to read; c and cpp lack a regime.
+## Power and leave-one-language-out
+
+At the observed effect, human-vs-AI is detected with probability 0.73 at 5 repos per class, 0.93 at
+8, 0.998 at 12. Leave-one-language-out macro AUC on the held-out language: go 0.739, javascript
+0.680, python 0.755, rust 0.613, typescript 0.713, tsx 0.882. Java (4 repos), c and cpp are too
+small or lack a regime.
 
 ## Caveats
 
-- Era is confounded with label; the placebo only shows scores don't drift among human cohorts.
+- Era is confounded with label. The placebo is clean; the within-repo test is a null.
 - Trailers capture disclosed AI use only; undisclosed AI in "human" repos would shrink the effect.
-- Hybrid is the weakest class (AUC 0.58 file-level).
-- Features were chosen while looking at the matched corpus; the held-out set is the clean check,
-  and it is small (84 repos).
+- The git signals may reflect workflow (large dumps, squash merges) rather than authorship.
+- Hybrid is the weakest class. Calibration worsened when the git inputs were added.
+- Features and git signals were chosen while looking at the matched corpus. The held-out set is the
+  clean check, and it is small (84 repos).
 - Style evidence, not proof of provenance. Do not use it to accuse an individual.
 
 Figures: `docs/figures/analysis/5..12_*.png`.

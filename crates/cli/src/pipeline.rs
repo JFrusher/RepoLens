@@ -3,7 +3,9 @@
 use anyhow::{Context, Result, bail, ensure};
 use rayon::prelude::*;
 use repolens_core_parser::{Lang, ParsedFile, parse};
-use repolens_features::{RepoFeatures, extract, git::is_excluded, redundancy::CloneParams};
+use repolens_features::{
+    RepoContext, RepoFeatures, extract, git::is_excluded, redundancy::CloneParams,
+};
 use repolens_stats::{Model, Prediction};
 use serde::Serialize;
 use std::path::Path;
@@ -69,6 +71,7 @@ pub fn analyze_sources(
     mut sources: Vec<SourceFile>,
     mut skipped: Vec<Skipped>,
     model: &Model,
+    context: RepoContext,
 ) -> Result<Analysis> {
     sources.sort_by(|a, b| a.path.cmp(&b.path));
     if let Some(w) = sources.windows(2).find(|w| w[0].path == w[1].path) {
@@ -102,7 +105,7 @@ pub fn analyze_sources(
         "no analysable source files ({} skipped)",
         skipped.len()
     );
-    let features = extract(&parsed, &CloneParams::default())?;
+    let features = extract(&parsed, &CloneParams::default(), context)?;
     let predictions = features
         .files
         .iter()
@@ -121,6 +124,11 @@ mod tests {
     use super::*;
     use crate::prior::default_model;
 
+    const CTX: RepoContext = RepoContext {
+        diff_size_median: 10.0,
+        large_commit_fraction: 0.1,
+    };
+
     #[test]
     fn analyzes_directory_and_reports_skips() {
         let dir = tempfile::tempdir().unwrap();
@@ -130,7 +138,7 @@ mod tests {
         std::fs::write(dir.path().join("empty.py"), "").unwrap();
         std::fs::write(dir.path().join("notes.txt"), "hi").unwrap();
         let (src, sk) = collect_dir(dir.path()).unwrap();
-        let a = analyze_sources(src, sk, &default_model()).unwrap();
+        let a = analyze_sources(src, sk, &default_model(), CTX).unwrap();
         assert_eq!(
             a.parsed.iter().map(|p| p.path.as_str()).collect::<Vec<_>>(),
             ["a.py"]
@@ -147,6 +155,6 @@ mod tests {
 
     #[test]
     fn empty_input_is_an_error() {
-        assert!(analyze_sources(vec![], vec![], &default_model()).is_err());
+        assert!(analyze_sources(vec![], vec![], &default_model(), CTX).is_err());
     }
 }

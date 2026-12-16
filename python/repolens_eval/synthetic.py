@@ -8,6 +8,7 @@ performance on real repositories.
 from __future__ import annotations
 
 import random
+import subprocess
 from pathlib import Path
 
 from .manifest import Row, write_manifest
@@ -232,6 +233,13 @@ def _file(rng: random.Random, label: str, lang: str, noun: str, dialect: int) ->
     return human_part + "\n\n" + ai_part
 
 
+def _commit_all(repo_dir: Path) -> None:
+    """The model reads git history, so each synthetic repo is a one-commit repository."""
+    ident = ["-c", "user.name=synthetic", "-c", "user.email=synthetic@example.invalid"]
+    for args in (["init", "-q"], ["add", "-A"], [*ident, "commit", "-qm", "synthetic corpus"]):
+        subprocess.run(["git", "-C", str(repo_dir), *args], check=True, capture_output=True)
+
+
 def generate(
     out: str | Path, repos_per_class: int = 8, files_per_repo: int = 4, seed: int = 0
 ) -> list[Row]:
@@ -255,5 +263,6 @@ def generate(
                 path = repo_dir / f"{noun}.{'py' if lang == 'python' else 'js'}"
                 path.write_text(_file(rng, label, lang, noun, dialect), encoding="utf-8")
                 rows.append(Row(f"{label}/{repo}", str(path), label, lang, generator))
+            _commit_all(repo_dir)
     write_manifest(rows, out / "manifest.csv", relative_to_manifest=True)
     return rows

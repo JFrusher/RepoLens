@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import corpus, cv, manifest, run_analysis, synthetic, univariate
+from . import analysis, corpus, cv, manifest, run_analysis, synthetic, univariate
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -66,9 +66,14 @@ def main(argv: list[str] | None = None) -> int:
         "matched-root",
         "lolo",
         "unmatched",
+        "kinematics",
         "out",
     ):
         s.add_argument(f"--{flag}", required=True)
+
+    s = sub.add_parser("kinematics", help="git kinematics of every clone, per cohort root")
+    s.add_argument("--root", action="append", required=True, help="cohort=path, repeatable")
+    s.add_argument("--out", required=True)
 
     a = p.parse_args(argv)
     if a.cmd == "ingest":
@@ -83,8 +88,14 @@ def main(argv: list[str] | None = None) -> int:
         run_analysis.run(
             *map(Path, (a.oof_dir, a.heldout, a.era_a, a.era_c, a.matched_root, a.lolo)),
             Path(a.unmatched),
+            Path(a.kinematics),
             Path(a.out),
         )
+    elif a.cmd == "kinematics":
+        roots = dict(r.split("=", 1) for r in a.root)
+        k = analysis.kinematics({name: Path(path) for name, path in roots.items()})
+        Path(a.out).write_text(json.dumps(k))
+        print(f"{len(k)} repositories -> {a.out}")
     elif a.cmd == "univariate":
         rows = univariate.collect(a.root)
         groups = {"all": None, "python": {"python"}, "js_ts": {"javascript", "typescript", "tsx"}}

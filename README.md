@@ -10,10 +10,12 @@ runtime: everything is deterministic parsing and statistics.
 > The cross-validation numbers below come from a **synthetic corpus of caricatures** and say
 > nothing about real repositories. On a first real corpus the model scored **chance level**
 > (macro ROC-AUC 0.47, [docs/real-corpus-results.md](docs/real-corpus-results.md)); on a larger
-> corpus matched for language and size it reaches a modest **0.64**
-> ([docs/matched-corpus-results.md](docs/matched-corpus-results.md)). Era is still confounded. A frozen held-out set
-> scores 0.62 per file and 0.74 per repository, with permutation, era-placebo and ablation tests in
-> [docs/analysis-results.md](docs/analysis-results.md).
+> corpus matched for language and size, the style features alone reach **0.64**
+> ([docs/matched-corpus-results.md](docs/matched-corpus-results.md)) and, with two repo-level git signals,
+> **0.71** in cross-validation and **0.79** per file on a frozen held-out set
+> ([docs/analysis-results.md](docs/analysis-results.md)). Era is still confounded, and a
+> within-repo test found *no* file-level style difference between AI-trailer files and earlier files
+> in the same project: the signal is mostly project-level.
 
 ## Quick start
 
@@ -28,7 +30,7 @@ scripts/demo.sh /tmp/repolens-demo                               # histories + C
 
 | command | purpose |
 |---|---|
-| `analyze <path> [--model] [--format json\|markdown\|table] [--out] [--max-commits]` | full report |
+| `analyze <path> [--model] [--format json\|markdown\|table\|sarif\|html] [--out] [--max-commits]` | full report; needs git history (two classifier inputs come from it) |
 | `train --manifest m.csv --out-model model.json` | fit archetypes + classifier from a labelled manifest |
 | `predict --manifest m.csv --model model.json --out p.jsonl` | per-file probabilities (used by the eval package) |
 | `diff <path> [--base HEAD~1] [--model] [--format] [--out]` | files whose style or structure moved between a base revision and HEAD |
@@ -79,10 +81,15 @@ the file graph (capped at 1200 nodes; truncation is flagged in the report).
 burstiness `B = (σ−μ)/(σ+μ)` of inter-commit gaps, diff-size quantiles, and add-then-patch churn
 (a file touched again within 3 commits).
 
-The 16-feature vector used by the classifier (all in [0,1]): the six parts, `guard_to_logic`
+The 18-feature vector used by the classifier (all in [0,1]): the six parts, `guard_to_logic`
 (`x/(1+x)`), error uniformity, comment alignment (`(ρ+1)/2`), glue prevalence, naming entropy,
-line-length CV, nesting variance, Halstead CV, clone fraction, orphan ratio. **Git features are
-reported but are not classifier inputs.**
+line-length CV, nesting variance, Halstead CV, clone fraction, orphan ratio, and two repo-level
+git signals shared by every file of a repo: median diff size (`x/(1+x)` of median/20 changed
+lines) and the fraction of large commits. These two were chosen because they separated classes on
+held-out repos *and* did not drift across human-only cohorts from different eras
+([docs/analysis-results.md](docs/analysis-results.md)). Span, commit count and commit gaps were
+rejected: they mostly measure repository age. `analyze` therefore errors on a directory with no
+git history.
 
 ## Mathematical notes
 
@@ -178,7 +185,8 @@ MIT.
 ## Limitations and false-positive caveats
 
 - **The prior failed its first real test** (chance-level AUC on an unmatched corpus). Use
-  `--model models/matched-v1.json`, and even then treat 0.64 AUC as weak evidence about a file.
+  `--model models/matched-v2.json`, and even then treat 0.71 AUC as modest evidence about a file.
+  Its probabilities are less well calibrated than the style-only model's (ECE 0.054 vs 0.017).
 - **Formulaic human code** (generated stubs, strict house style, framework boilerplate, teaching
   code) looks like AI glue. **Heavily edited AI code** looks human. Both are expected.
 - **Small samples.** Naming entropy and the rank-based alignment statistics are biased low/noisy
@@ -195,6 +203,25 @@ MIT.
 - **Authorship regimes are about style, not provenance.** A formatter, a linter autofix or a
   codemod will move the composition just like a model would.
 - **The Laplacian spectrum is truncated** at 1200 file nodes; the report flags it.
+
+## Outputs and CI
+
+- `analyze --format html` writes one self-contained page (no scripts, no network).
+- `analyze --format sarif` writes SARIF 2.1.0 for code scanning. Severity never exceeds `warning`.
+- `analyze --format json` includes `functions`: every function of at least 8 lines, scored
+  by re-parsing it as a standalone file. **Experimental**: on held-out repositories function scores
+  separate AI from human no better than chance (see [docs/analysis-results.md](docs/analysis-results.md)).
+- `action.yml` is a composite GitHub Action: it builds the CLI, uploads SARIF to code scanning and
+  keeps one pull-request comment up to date with `repolens diff`.
+
+```yaml
+permissions: { contents: read, pull-requests: write, security-events: write }
+steps:
+  - uses: actions/checkout@v4
+    with: { fetch-depth: 0 }
+  - uses: jfrusher/repolens@main
+    with: { model: models/matched-v2.json }
+```
 
 ## Development
 
