@@ -69,3 +69,13 @@ def test_ncd_orders_near_duplicates_before_unrelated_text():
     b = "def f(y):\n    return y + 1\n" * 4
     c = "import os, sys\nprint(sorted(os.environ), sys.argv, 'unrelated words here')\n"
     assert _ncd(a, b) < _ncd(a, c)
+
+
+def test_feature_aucs_direction_and_minimum():
+    from repolens_eval.univariate import feature_aucs
+
+    rows = [("human", "python", {"f": 0.1}) for _ in range(20)]
+    rows += [("ai_generated", "python", {"f": 0.9}) for _ in range(20)]
+    assert feature_aucs(rows, None) == {"f": 1.0}
+    with pytest.raises(ValueError, match="fewer than"):
+        feature_aucs(rows[:25], None)

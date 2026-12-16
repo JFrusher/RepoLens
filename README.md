@@ -8,7 +8,8 @@ runtime: everything is deterministic parsing and statistics.
 > **Read this first.** Output is a statistical signal about *style*, not proof of authorship.
 > The built-in model is a **hand-set prior that has not been validated on real-world data**.
 > The cross-validation numbers below come from a **synthetic corpus of caricatures** and say
-> nothing about real repositories. Train on labelled data of your own before trusting a number.
+> nothing about real repositories. On a first real corpus the model scores **chance level**
+> (macro ROC-AUC 0.47); see [docs/real-corpus-results.md](docs/real-corpus-results.md).
 
 ## Quick start
 
@@ -96,9 +97,9 @@ reported but are not classifier inputs.**
   convex (simplex-constrained) inference. Four archetypes: hand-crafted domain logic, standard
   boilerplate, LLM-synthesised glue, agentic patchwork.
 - **Classifier.** Multinomial softmax on archetype weights, class-balanced, L2-regularised, then
-  **temperature scaling** fit on held-out calibration repositories (every 4th repo by sorted
-  name; training needs ≥4 repos and all three regimes in both the fitting and calibration splits,
-  else it errors).
+  **temperature scaling** fit on held-out calibration repositories (within each regime, every 4th
+  repo by sorted name starting at the second; each regime needs ≥2 repos so both splits have it,
+  else training errors).
 - **Change points (PELT).** Per-file ILR trajectories; cost is the multivariate normal mean-shift
   cost with a robust (MAD) noise scale floored at 0.1; penalty `2·d·ln n`; minimum segment 2;
   trajectories need ≥6 versions. Reported with commit SHA, magnitude (Euclidean in ILR), and the
@@ -162,7 +163,9 @@ python3 -m repolens_eval corpus --repos repos.csv --out corpus   # repos.csv: ur
 Labels are checked against history, and a failed check raises: an `ai_generated` repo needs at
 least half its commits to carry an AI co-author or "generated with" trailer; a `human` repo needs
 no such trailer and a newest commit before 2022-12. This labels only *disclosed* AI authorship,
-so a model trained on it learns agentic-style disclosed code, not AI use in general.
+so a model trained on it learns agentic-style disclosed code, not AI use in general. Hybrid repos
+are those with 2-50% trailer share. The repo list used so far is `corpus/repos.csv`; results are
+in [docs/real-corpus-results.md](docs/real-corpus-results.md).
 
 ## License
 
@@ -170,7 +173,8 @@ MIT.
 
 ## Limitations and false-positive caveats
 
-- **The prior is not validated.** Probabilities from `analyze` without `--model` are uncalibrated.
+- **The prior failed its first real test** (chance-level AUC, comment signal inverted), so
+  probabilities from `analyze` without `--model` should not be used for decisions.
 - **Formulaic human code** (generated stubs, strict house style, framework boilerplate, teaching
   code) looks like AI glue. **Heavily edited AI code** looks human. Both are expected.
 - **Small samples.** Naming entropy and the rank-based alignment statistics are biased low/noisy

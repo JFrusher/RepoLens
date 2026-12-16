@@ -1,10 +1,13 @@
 """Builds a labelled corpus of real repositories, with labels checked against git history.
 
-Input CSV columns: `url,label,name` (label is `human` or `ai_generated`). Each repo is cloned in
+Input CSV columns: `url,label,name` (label is `human`, `hybrid` or `ai_generated`). Each repo is
+cloned in
 full, then its commit trailers decide whether the label is believable:
 
 - `ai_generated`: at least MIN_AI_SHARE of commits carry an AI co-author or "generated with"
   trailer.
+- `hybrid`: between MIN_HYBRID_SHARE and MIN_AI_SHARE of commits carry one, over at least
+  MIN_HYBRID_COMMITS commits (mixed human and AI authorship, as disclosed).
 - `human`: no commit carries one, and the newest commit predates PRE_AI_CUTOFF.
 
 A repo that fails its check raises; nothing is relabelled or skipped silently.
@@ -22,6 +25,8 @@ from pathlib import Path
 from .manifest import ingest_directory
 
 MIN_AI_SHARE = 0.5
+MIN_HYBRID_SHARE = 0.02
+MIN_HYBRID_COMMITS = 30
 PRE_AI_CUTOFF = 1669766400  # 2022-11-30 UTC, the month ChatGPT launched
 TRAILER = re.compile(
     r"co-authored-by:.*(claude|copilot|codex|cursor|gemini|aider)|generated with .*(claude|codex)",
@@ -36,6 +41,7 @@ class RepoCheck:
     commits: int
     ai_trailer_share: float
     newest_commit: int
+    head: str
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -57,11 +63,19 @@ def check_repo(repo: Path, name: str, label: str) -> RepoCheck:
         raise ValueError(
             f"{name}: labelled ai_generated but only {share:.0%} of commits have trailers"
         )
+    if label == "hybrid" and not (
+        MIN_HYBRID_SHARE <= share < MIN_AI_SHARE and len(messages) >= MIN_HYBRID_COMMITS
+    ):
+        raise ValueError(
+            f"{name}: labelled hybrid but trailer share is {share:.0%} over {len(messages)} commits"
+        )
     if label == "human" and (share > 0 or newest >= PRE_AI_CUTOFF):
         raise ValueError(
             f"{name}: labelled human but has AI trailers ({share:.0%}) or post-2022 commits"
         )
-    return RepoCheck(name, label, len(messages), share, newest)
+    return RepoCheck(
+        name, label, len(messages), share, newest, _git(repo, "rev-parse", "HEAD").strip()
+    )
 
 
 def build(repos_csv: str | Path, out: str | Path) -> list[RepoCheck]:
@@ -72,9 +86,9 @@ def build(repos_csv: str | Path, out: str | Path) -> list[RepoCheck]:
         raise ValueError(f"{repos_csv} lists no repositories")
     checks = []
     for s in specs:
-        if s["label"] not in {"human", "ai_generated"}:
+        if s["label"] not in {"human", "hybrid", "ai_generated"}:
             raise ValueError(
-                f"{s['name']}: label must be human or ai_generated, got {s['label']!r}"
+                f"{s['name']}: label must be human, hybrid or ai_generated, got {s['label']!r}"
             )
         dest = out / s["label"] / s["name"]
         if dest.exists():

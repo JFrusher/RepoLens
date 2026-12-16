@@ -188,7 +188,8 @@ impl Model {
     /// Fits archetypes (unsupervised NMF, anchored at `self.h`), the classifier on repositories not
     /// held out for calibration, and the temperature on the held-out repositories.
     ///
-    /// Repositories are sorted and every fourth one (index % 4 == 3) is the calibration split.
+    /// Within each regime, repositories are sorted and every fourth one (index % 4 == 1) is the
+    /// calibration split, so every regime with at least 2 repositories is represented in it.
     pub fn train(&self, rows: &[TrainRow], cfg: &TrainConfig) -> Result<Model> {
         ensure!(
             rows.iter()
@@ -209,12 +210,23 @@ impl Model {
                 "no training rows for regime {name}"
             );
         }
-        let is_calib = |r: &TrainRow| {
-            groups
-                .iter()
-                .position(|g| *g == r.group)
-                .is_some_and(|i| i % 4 == 3)
-        };
+        let calib_groups: Vec<&str> = (0..REGIMES.len())
+            .flat_map(|c| {
+                let mut g: Vec<&str> = rows
+                    .iter()
+                    .filter(|r| r.label == c)
+                    .map(|r| r.group.as_str())
+                    .collect();
+                g.sort_unstable();
+                g.dedup();
+                g.into_iter()
+                    .enumerate()
+                    .filter(|(i, _)| i % 4 == 1)
+                    .map(|(_, g)| g)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let is_calib = |r: &TrainRow| calib_groups.contains(&r.group.as_str());
 
         let mut model = self.clone();
         model.scale = (0..model.feature_names.len())

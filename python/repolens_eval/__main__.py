@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import corpus, cv, manifest, synthetic
+from . import corpus, cv, manifest, synthetic, univariate
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -49,6 +49,9 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--repos", required=True, help="CSV with url,label,name")
     s.add_argument("--out", required=True)
 
+    s = sub.add_parser("univariate", help="per-feature ROC-AUC, human vs ai_generated, by language")
+    s.add_argument("--root", required=True, help="corpus dir with human/ and ai_generated/")
+
     a = p.parse_args(argv)
     if a.cmd == "ingest":
         rows = manifest.ingest_directory(a.root, a.out)
@@ -58,6 +61,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{len(rows)} files -> {Path(a.out) / 'manifest.csv'}")
     elif a.cmd == "cv":
         print(json.dumps(cv.cross_validate(a.manifest, a.workdir, a.folds, a.seed), indent=2))
+    elif a.cmd == "univariate":
+        rows = univariate.collect(a.root)
+        groups = {"all": None, "python": {"python"}, "js_ts": {"javascript", "typescript", "tsx"}}
+        print(
+            json.dumps({g: univariate.feature_aucs(rows, ls) for g, ls in groups.items()}, indent=1)
+        )
     elif a.cmd == "corpus":
         for c in corpus.build(a.repos, a.out):
             print(f"{c.name}: {c.label}, {c.commits} commits, {c.ai_trailer_share:.0%} AI trailers")
