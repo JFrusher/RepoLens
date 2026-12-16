@@ -1,9 +1,12 @@
 //! `repolens diff`: structural and stylistic drift between a base revision and HEAD.
 
 use crate::pipeline::{Analysis, SourceFile, analyze_sources};
-use crate::report::{CAVEATS, OrphanCandidate, Regimes, aggregate, md_table, orphan_candidates};
-use anyhow::Result;
+use crate::report::{
+    CAVEATS, OrphanCandidate, Regimes, aggregate, md_table, open_git, orphan_candidates,
+};
+use anyhow::{Context, Result};
 use repolens_core_parser::PARTS;
+use repolens_features::RepoContext;
 use repolens_features::git::read_tree_sources;
 use repolens_features::redundancy::CloneCluster;
 use repolens_features::topology::TopologySummary;
@@ -51,12 +54,12 @@ struct Side {
     centre: Vec<f64>,
 }
 
-fn side(repo: &Path, rev: &str, model: &Model) -> Result<Side> {
+fn side(repo: &Path, rev: &str, model: &Model, context: RepoContext) -> Result<Side> {
     let sources = read_tree_sources(repo, rev)?
         .into_iter()
         .map(|(path, content)| SourceFile { path, content })
         .collect();
-    let analysis = analyze_sources(sources, vec![], model)?;
+    let analysis = analyze_sources(sources, vec![], model, context)?;
     let all: Vec<usize> = (0..analysis.parsed.len()).collect();
     let (probs, centre) = aggregate(&all, &analysis)?;
     Ok(Side {
@@ -82,7 +85,13 @@ fn member_keys(c: &CloneCluster) -> Vec<String> {
 }
 
 pub fn run(repo: &Path, base: &str, model: &Model) -> Result<DiffReport> {
-    let (b, h) = (side(repo, base, model)?, side(repo, "HEAD", model)?);
+    // Both sides share the head's git context so the comparison isolates source changes.
+    let git = open_git(repo, 300)?.context("diff needs a git repository")?;
+    let ctx = RepoContext::from_kinematics(&git.history.kinematics);
+    let (b, h) = (
+        side(repo, base, model, ctx)?,
+        side(repo, "HEAD", model, ctx)?,
+    );
     let bi: HashMap<&str, usize> = b
         .analysis
         .parsed

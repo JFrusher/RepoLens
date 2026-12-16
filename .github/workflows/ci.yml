@@ -9,7 +9,7 @@ jobs:
         with: { components: "rustfmt, clippy" }
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install numpy scipy scikit-learn pytest ruff
+      - run: pip install numpy scipy scikit-learn matplotlib statsmodels shap pytest ruff
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace

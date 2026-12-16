@@ -4,6 +4,11 @@ use repolens::{diff, manifest, pipeline, prior::default_model, report};
 use repolens_features::git::testutil::commit;
 use std::path::{Path, PathBuf};
 
+const CTX: repolens_features::RepoContext = repolens_features::RepoContext {
+    diff_size_median: 10.0,
+    large_commit_fraction: 0.1,
+};
+
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
 }
@@ -11,7 +16,7 @@ fn fixtures() -> PathBuf {
 fn analyze_dir(dir: &Path) -> report::Report {
     let model = default_model();
     let (sources, skipped) = pipeline::collect_dir(dir).unwrap();
-    let analysis = pipeline::analyze_sources(sources, skipped, &model).unwrap();
+    let analysis = pipeline::analyze_sources(sources, skipped, &model, CTX).unwrap();
     report::build(&dir.display().to_string(), analysis, &model, None).unwrap()
 }
 
@@ -96,7 +101,7 @@ fn hybrid_history_reports_style_shift_at_the_first_ai_commit() {
     }
     let model = default_model();
     let (sources, skipped) = pipeline::collect_dir(dir.path()).unwrap();
-    let analysis = pipeline::analyze_sources(sources, skipped, &model).unwrap();
+    let analysis = pipeline::analyze_sources(sources, skipped, &model, CTX).unwrap();
     let git = report::open_git(dir.path(), 300)
         .unwrap()
         .expect("temp dir is a git repo");
@@ -195,8 +200,12 @@ fn train_then_predict_roundtrip_through_a_manifest() {
         };
         for (name, content) in files {
             let rel = format!("r{i:02}/{name}");
-            std::fs::create_dir_all(dir.path().join(format!("r{i:02}"))).unwrap();
-            std::fs::write(dir.path().join(&rel), content).unwrap();
+            commit(
+                &dir.path().join(format!("r{i:02}")),
+                &[(name.as_str(), content.as_str())],
+                "add",
+                1_700_000_000,
+            );
             csv.push_str(&format!("r{i:02},{rel},{label},python,fixture\n"));
         }
     }

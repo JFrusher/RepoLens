@@ -62,9 +62,10 @@ def grouped_folds(rows: Sequence[Row], k: int, seed: int) -> list[tuple[list[Row
     return folds
 
 
-def cross_validate(
+def oof_predictions(
     manifest: str | Path, workdir: str | Path, folds: int = 5, seed: int = 0
-) -> dict:
+) -> tuple[list[Row], np.ndarray]:
+    """Out-of-fold probabilities per file; each repo is scored by a model that never saw it."""
     rows = absolutize(read_manifest(manifest), manifest)
     scored: list[Row] = []
     chunks = []
@@ -72,12 +73,18 @@ def cross_validate(
         t, p = train_and_score(train, test, Path(workdir), f"fold{i}")
         scored += t
         chunks.append(p)
-    probs = np.vstack(chunks)
+    return scored, np.vstack(chunks)
+
+
+def cross_validate(
+    manifest: str | Path, workdir: str | Path, folds: int = 5, seed: int = 0
+) -> dict:
+    scored, probs = oof_predictions(manifest, workdir, folds, seed)
     labels = [r.label for r in scored]
     result = evaluate(labels, probs)
     result.update(repo_bootstrap_ci([r.repo for r in scored], labels, probs, seed=seed))
     result["folds"] = folds
-    result["repos"] = len({r.repo for r in rows})
+    result["repos"] = len({r.repo for r in scored})
     return result
 
 

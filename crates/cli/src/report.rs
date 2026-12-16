@@ -1,5 +1,6 @@
 //! Report model, findings (risk heatmap, clone targets, orphans, style shifts) and renderers.
 
+use crate::functions::{self, FunctionScore};
 use crate::pipeline::{Analysis, Skipped};
 use anyhow::{Context, Result};
 use git2::Repository;
@@ -30,11 +31,12 @@ const CHURN_HALF: f64 = 10.0;
 /// Sink calls at which the sink amplifier saturates.
 const SINK_SATURATION: f64 = 2.0;
 
-pub const CAVEATS: [&str; 5] = [
+pub const CAVEATS: [&str; 6] = [
     "Authorship probabilities are statistical signals about style, not proof of who or what wrote the code.",
     "The default model is a hand-set prior that has not been validated on real-world data; train on labeled data for calibrated output.",
     "Formulaic human code (generated stubs, boilerplate, strict house style) and heavily edited AI code can both be misclassified.",
     "Orphan candidates ignore dynamic dispatch, reflection and callers outside the analysed tree; verify before deleting.",
+    "Per-function scores are experimental: on held-out repositories they separate AI from human code no better than chance (AUC 0.53, 95% CI 0.44-0.66).",
     "Call and import resolution is name-based and approximate; clone detection covers functions of at least 5 lines.",
 ];
 
@@ -200,6 +202,8 @@ pub struct Report {
     pub model: ModelInfo,
     pub summary: RepoSummary,
     pub files: Vec<FileReport>,
+    /// Functions of at least `functions::MIN_LINES` lines, most AI-like first.
+    pub functions: Vec<FunctionScore>,
     pub modules: Vec<ModuleReport>,
     pub risk_heatmap: Vec<RiskEntry>,
     pub clone_targets: Vec<CloneCluster>,
@@ -374,6 +378,7 @@ pub fn build(root: &str, a: Analysis, model: &Model, git: Option<&GitContext>) -
             / a.predictions.len() as f64,
     };
 
+    let functions = functions::score(&a.parsed, &a.features.files, model)?;
     let mut risks = vec![];
     let mut files = vec![];
     for (i, f) in a.features.files.iter().enumerate() {
@@ -452,6 +457,7 @@ pub fn build(root: &str, a: Analysis, model: &Model, git: Option<&GitContext>) -
         },
         summary,
         files,
+        functions,
         modules,
         risk_heatmap: risks,
         orphan_candidates: orphan_candidates(&a),

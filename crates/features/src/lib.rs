@@ -11,7 +11,7 @@ use repolens_core_parser::{PARTS, ParsedFile};
 use serde::Serialize;
 
 /// Order of the model input vector; every entry lies in [0, 1].
-pub const FEATURE_NAMES: [&str; 16] = [
+pub const FEATURE_NAMES: [&str; 18] = [
     "p_logic",
     "p_boilerplate",
     "p_guard",
@@ -28,10 +28,30 @@ pub const FEATURE_NAMES: [&str; 16] = [
     "halstead_cv",
     "clone_fraction",
     "orphan_ratio",
+    "repo_diff_size_median",
+    "repo_large_commit_fraction",
 ];
 
 fn squash(x: f64) -> f64 {
     x / (1.0 + x)
+}
+
+/// Repository-level working-style signals from git history, shared by every file of the repo.
+/// They are the two kinematics that separated classes on held-out repos and did not drift across
+/// human-only cohorts from different eras (see docs/analysis-results.md).
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct RepoContext {
+    pub diff_size_median: f64,
+    pub large_commit_fraction: f64,
+}
+
+impl RepoContext {
+    pub fn from_kinematics(k: &git::Kinematics) -> Self {
+        Self {
+            diff_size_median: k.diff_size_median,
+            large_commit_fraction: k.large_commit_fraction,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -41,6 +61,7 @@ pub struct FileFeatures {
     pub clone_functions: usize,
     pub clone_fraction: f64,
     pub topology: topology::FileTopology,
+    pub context: RepoContext,
 }
 
 impl FileFeatures {
@@ -59,6 +80,8 @@ impl FileFeatures {
             squash(i.halstead_cv),
             self.clone_fraction,
             self.topology.orphan_ratio,
+            squash(self.context.diff_size_median / 20.0),
+            self.context.large_commit_fraction,
         ]);
         debug_assert_eq!(v.len(), FEATURE_NAMES.len());
         v
@@ -76,6 +99,7 @@ pub struct RepoFeatures {
 pub fn extract(
     files: &[ParsedFile],
     clone_params: &redundancy::CloneParams,
+    context: RepoContext,
 ) -> Result<RepoFeatures> {
     let clones = redundancy::find_clones(files, clone_params);
     let topo = topology::build(files);
@@ -93,6 +117,7 @@ pub fn extract(
                 clone_functions: clone_funcs[i],
                 clone_fraction: clone_funcs[i] as f64 / f.funcs.len().max(1) as f64,
                 topology: topo.per_file[i].clone(),
+                context,
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -115,9 +140,14 @@ mod tests {
     const HUMAN: &str = "import math\n\n# Haversine distance; the 0.5 factor is the half-angle identity.\ndef haversine(a, b):\n    dlat = math.radians(b[0] - a[0])\n    dlon = math.radians(b[1] - a[1])\n    h = math.sin(dlat / 2) ** 2 + math.cos(math.radians(a[0])) * math.cos(math.radians(b[0])) * math.sin(dlon / 2) ** 2\n    return 2 * 6371.0 * math.asin(math.sqrt(h))\n\ndef bearing(a, b):\n    y = math.sin(math.radians(b[1] - a[1])) * math.cos(math.radians(b[0]))\n    x = math.cos(math.radians(a[0])) * math.sin(math.radians(b[0])) - math.sin(math.radians(a[0])) * math.cos(math.radians(b[0])) * math.cos(math.radians(b[1] - a[1]))\n    return (math.degrees(math.atan2(y, x)) + 360) % 360\n\ndef nearest(points, q):\n    best = None\n    for p in points:\n        d = haversine(p, q)\n        if best is None or d < best[0]:\n            best = (d, p)\n    return best\n";
     const AI_GLUE: &str = "import logging\nimport os\n\nlogger = logging.getLogger(__name__)\n\n# Process the user data.\ndef process_user_data(data):\n    # Validate the input data.\n    if data is None:\n        return None\n    try:\n        result = transform_user_data(data)\n        logger.info(\"Processed user data\")\n        return result\n    except Exception as e:\n        logger.error(\"Error processing user data: %s\", e)\n        raise\n\n# Process the order data.\ndef process_order_data(data):\n    # Validate the input data.\n    if data is None:\n        return None\n    try:\n        result = transform_order_data(data)\n        logger.info(\"Processed order data\")\n        return result\n    except Exception as e:\n        logger.error(\"Error processing order data: %s\", e)\n        raise\n\n# Process the item data.\ndef process_item_data(data):\n    # Validate the input data.\n    if data is None:\n        return None\n    try:\n        result = transform_item_data(data)\n        logger.info(\"Processed item data\")\n        return result\n    except Exception as e:\n        logger.error(\"Error processing item data: %s\", e)\n        raise\n";
 
+    const CTX: RepoContext = RepoContext {
+        diff_size_median: 10.0,
+        large_commit_fraction: 0.1,
+    };
+
     fn feats(src: &str) -> FileFeatures {
         let f = parse(Lang::Python, "m.py", src.to_string()).unwrap();
-        extract(&[f], &redundancy::CloneParams::default())
+        extract(&[f], &redundancy::CloneParams::default(), CTX)
             .unwrap()
             .files
             .remove(0)
@@ -130,6 +160,7 @@ mod tests {
             assert_eq!(v.len(), FEATURE_NAMES.len());
             assert!(v.iter().all(|x| (0.0..=1.0).contains(x)), "{v:?}");
             assert!((v[..6].iter().sum::<f64>() - 1.0).abs() < 1e-9);
+            assert_eq!(v[17], 0.1);
         }
     }
 

@@ -27,6 +27,9 @@ LANGUAGES = {
 }
 
 
+SKIPPED_DIRS = {".git", "node_modules", "vendor", "target", "dist", "build"}
+
+
 @dataclass(frozen=True)
 class Row:
     repo: str
@@ -77,12 +80,21 @@ def assert_repo_disjoint(train: Iterable[Row], test: Iterable[Row]) -> None:
         raise ValueError(f"repositories leak across the split: {sorted(shared)[:5]}")
 
 
+def _has_utf8_text(f: Path) -> bool:
+    """True for a UTF-8 file with non-whitespace content (the Rust side rejects other encodings)."""
+    try:
+        return bool(f.read_text(encoding="utf-8").strip())
+    except UnicodeDecodeError:
+        return False
+
+
 def ingest_directory(root: str | Path, out: str | Path) -> list[Row]:
     """Builds a manifest from `root/<label>/<repo>/**/<source files>`.
 
     An optional `generator.txt` inside a repo directory names the tool that produced it.
     """
     root = Path(root)
+    real_root = root.resolve()  # a file reached through a symlink resolves elsewhere: skip it
     rows: list[Row] = []
     for label in REGIMES:
         for repo_dir in sorted(p for p in (root / label).glob("*") if p.is_dir()):
@@ -90,7 +102,13 @@ def ingest_directory(root: str | Path, out: str | Path) -> list[Row]:
             generator = gen_file.read_text(encoding="utf-8").strip() if gen_file.exists() else ""
             for f in sorted(repo_dir.rglob("*")):
                 lang = LANGUAGES.get(f.suffix)
-                if f.is_file() and lang:
+                if (
+                    f.is_file()
+                    and f.resolve() == real_root / f.relative_to(root)
+                    and lang
+                    and _has_utf8_text(f)
+                    and not SKIPPED_DIRS.intersection(f.parts)
+                ):
                     rows.append(Row(f"{label}/{repo_dir.name}", str(f), label, lang, generator))
     if not rows:
         raise ValueError(f"no source files found under {root}/{{{','.join(REGIMES)}}}/<repo>/")

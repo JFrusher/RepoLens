@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 pub const REGIMES: [&str; 3] = ["human", "ai_generated", "hybrid"];
-const MODEL_VERSION: u32 = 1;
+const MODEL_VERSION: u32 = 3;
 const INFER_ITERS: usize = 300;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -21,7 +21,7 @@ pub struct Model {
     pub scale: Vec<f64>,
     /// Archetype matrix, `k x n`, in normalised feature units.
     pub h: Vec<Vec<f64>>,
-    /// Classifier weights, `k x 3` (rows: archetypes, columns: `REGIMES`).
+    /// Classifier weights, `(k + n) x 3`: rows are archetype weights then features, columns `REGIMES`.
     pub coef: Vec<Vec<f64>>,
     pub bias: Vec<f64>,
     pub temperature: f64,
@@ -70,6 +70,17 @@ fn softmax(z: &[f64]) -> Vec<f64> {
     e.iter().map(|v| v / s).collect()
 }
 
+/// Classifier input: archetype weights followed by the normalised features.
+fn design(weights: &[f64], xn: &[f64]) -> Vec<f64> {
+    weights.iter().chain(xn).copied().collect()
+}
+
+fn logits(coef: &[Vec<f64>], bias: &[f64], input: &[f64]) -> Vec<f64> {
+    (0..3)
+        .map(|c| input.iter().zip(coef).map(|(v, r)| v * r[c]).sum::<f64>() + bias[c])
+        .collect()
+}
+
 fn to_matrix(rows: &[Vec<f64>]) -> DMatrix<f64> {
     DMatrix::from_fn(rows.len(), rows[0].len(), |i, j| rows[i][j])
 }
@@ -79,9 +90,12 @@ impl Model {
         feature_names: Vec<String>,
         archetypes: Vec<String>,
         h: Vec<Vec<f64>>,
-        coef: Vec<Vec<f64>>,
+        archetype_coef: Vec<Vec<f64>>,
         bias: Vec<f64>,
     ) -> Result<Self> {
+        // The prior reads archetype weights only; its feature rows are zero until training.
+        let mut coef = archetype_coef;
+        coef.extend(vec![vec![0.0; 3]; feature_names.len()]);
         let m = Model {
             version: MODEL_VERSION,
             kind: "prior".into(),
@@ -109,8 +123,11 @@ impl Model {
             "archetype matrix must be {k} x {n}"
         );
         ensure!(
-            self.coef.len() == k && self.coef.iter().all(|r| r.len() == 3) && self.bias.len() == 3,
-            "classifier must be {k} x 3"
+            self.coef.len() == k + n
+                && self.coef.iter().all(|r| r.len() == 3)
+                && self.bias.len() == 3,
+            "classifier must be {} x 3 (archetype weights, then features)",
+            k + n
         );
         ensure!(
             self.scale.len() == n && self.scale.iter().all(|s| *s > 0.0),
@@ -151,15 +168,8 @@ impl Model {
             .sum::<f64>()
             .sqrt();
         let norm: f64 = xn.iter().map(|v| v * v).sum::<f64>().sqrt();
-        let logits: Vec<f64> = (0..3)
-            .map(|c| {
-                weights
-                    .iter()
-                    .zip(&self.coef)
-                    .map(|(w, row)| w * row[c])
-                    .sum::<f64>()
-                    + self.bias[c]
-            })
+        let logits: Vec<f64> = logits(&self.coef, &self.bias, &design(&weights, &xn))
+            .into_iter()
             .map(|l| l / self.temperature)
             .collect();
         let p = softmax(&logits);
@@ -188,7 +198,8 @@ impl Model {
     /// Fits archetypes (unsupervised NMF, anchored at `self.h`), the classifier on repositories not
     /// held out for calibration, and the temperature on the held-out repositories.
     ///
-    /// Repositories are sorted and every fourth one (index % 4 == 3) is the calibration split.
+    /// Within each regime, repositories are sorted and every fourth one (index % 4 == 1) is the
+    /// calibration split, so every regime with at least 2 repositories is represented in it.
     pub fn train(&self, rows: &[TrainRow], cfg: &TrainConfig) -> Result<Model> {
         ensure!(
             rows.iter()
@@ -209,12 +220,23 @@ impl Model {
                 "no training rows for regime {name}"
             );
         }
-        let is_calib = |r: &TrainRow| {
-            groups
-                .iter()
-                .position(|g| *g == r.group)
-                .is_some_and(|i| i % 4 == 3)
-        };
+        let calib_groups: Vec<&str> = (0..REGIMES.len())
+            .flat_map(|c| {
+                let mut g: Vec<&str> = rows
+                    .iter()
+                    .filter(|r| r.label == c)
+                    .map(|r| r.group.as_str())
+                    .collect();
+                g.sort_unstable();
+                g.dedup();
+                g.into_iter()
+                    .enumerate()
+                    .filter(|(i, _)| i % 4 == 1)
+                    .map(|(_, g)| g)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let is_calib = |r: &TrainRow| calib_groups.contains(&r.group.as_str());
 
         let mut model = self.clone();
         model.scale = (0..model.feature_names.len())
@@ -234,7 +256,7 @@ impl Model {
             .map(|i| {
                 let w = nmf::infer_weights(&fit.h, &xs[i], INFER_ITERS);
                 let t: f64 = w.iter().sum::<f64>().max(1e-12);
-                w.iter().map(|v| v / t).collect()
+                design(&w.iter().map(|v| v / t).collect::<Vec<_>>(), &xs[i])
             })
             .collect();
         let (fit_idx, cal_idx): (Vec<usize>, Vec<usize>) =
@@ -256,10 +278,7 @@ impl Model {
             let mut g_coef = vec![vec![0.0; 3]; coef.len()];
             let mut g_bias = [0.0; 3];
             for &i in &fit_idx {
-                let z: Vec<f64> = (0..3)
-                    .map(|c| ws[i].iter().zip(&coef).map(|(w, r)| w * r[c]).sum::<f64>() + bias[c])
-                    .collect();
-                let p = softmax(&z);
+                let p = softmax(&logits(&coef, &bias, &ws[i]));
                 for c in 0..3 {
                     let err = (p[c] - f64::from(u8::from(c == rows[i].label)))
                         * class_w[rows[i].label]
@@ -286,16 +305,9 @@ impl Model {
             cal_idx
                 .iter()
                 .map(|&i| {
-                    let z: Vec<f64> = (0..3)
-                        .map(|c| {
-                            (ws[i]
-                                .iter()
-                                .zip(&model.coef)
-                                .map(|(w, r)| w * r[c])
-                                .sum::<f64>()
-                                + model.bias[c])
-                                / t
-                        })
+                    let z: Vec<f64> = logits(&model.coef, &model.bias, &ws[i])
+                        .into_iter()
+                        .map(|l| l / t)
                         .collect();
                     -softmax(&z)[rows[i].label].max(1e-12).ln()
                 })
