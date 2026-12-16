@@ -97,10 +97,31 @@ For the style-only model the human-to-AI gap in mean file P(AI) was 0.074, so a 
 difference of that size is excluded. The current model's class gap is larger (0.18 vs 0.43), but
 that includes the repo-constant git inputs, which this test cannot probe.
 
-So the *file-level style* signal does not tell a trailer-added file from an earlier file in the same
-project. What separates the classes appears to be project-level: domain, ecosystem, and working
-style (the git signals). The hybrid repos are also mostly tools built around coding agents, and
-"pre-onset" files there may be AI-written without a trailer. Neither explanation is tested here.
+### Why it is null (investigated)
+
+Four checks on the cross-validated predictions (ad-hoc scripts, not committed):
+
+1. **Style is a project fingerprint.** 78% of the variance in file-level P(AI) lies *between*
+   repos (η² = 0.78); within a single class it is still 0.77 (human), 0.66 (hybrid), 0.58 (AI). A
+   within-repo contrast starts with little to work with.
+2. **The "before" files already look AI.** In hybrid repos, files added before the first trailer
+   score 0.388, files added by trailer commits 0.376, later non-trailer files 0.392, against 0.183
+   for human repos. The whole project scores alike.
+3. **No gap even where AI use is certain.** In the AI-generated repos (≥50% trailers),
+   trailer-added files score 0.418 and other files 0.435 (58 and 34 repos with ≥3 files).
+4. **No dose-response.** Repo P(AI) is uncorrelated with trailer share within hybrid repos
+   (Spearman 0.11, p = 0.42) and within AI repos (−0.10, p = 0.44).
+
+What this supports: the score separates AI-era projects from pre-2022 projects, but it does not
+track per-file provenance or how much AI was used. Trailer share measures *disclosure*, so it may
+simply be a poor intensity proxy; and the AI-era projects may be AI-assisted throughout.
+
+What it cannot separate: (a) AI-assisted throughout, vs (b) project domain. About half of the
+AI-era repos are agent tooling by name versus none of the human repos, though within the AI-era
+repos the name has no effect (0.386 vs 0.379). The trailer-free 2023–24 cohort scores human-like
+(0.178), so "recent" alone is not the cause. A clean test needs pre-2022 human files inside an
+AI-era project; none of the 118 AI-era repos has even three such files, and the corpus has no
+agent-tooling human repos either.
 
 ## Git timeline
 
