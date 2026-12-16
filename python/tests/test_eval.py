@@ -60,3 +60,12 @@ def test_cv_and_ood_end_to_end(tmp_path):
     ood = leave_group_out(manifest, "generator", tmp_path / "w")
     assert "human" not in ood["results"]
     assert all("error" not in v for v in ood["results"].values()), ood
+
+
+def test_ncd_orders_near_duplicates_before_unrelated_text():
+    from repolens_eval.figures import _ncd
+
+    a = "def f(x):\n    return x + 1\n" * 4
+    b = "def f(y):\n    return y + 1\n" * 4
+    c = "import os, sys\nprint(sorted(os.environ), sys.argv, 'unrelated words here')\n"
+    assert _ncd(a, b) < _ncd(a, c)

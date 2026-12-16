@@ -38,7 +38,8 @@ crates/core-parser  tree-sitter parsing (Python, JS, TS/TSX, Rust, Go, Java, C, 
 crates/features     file features, redundancy/clones, topology, git kinematics, naming entropy
 crates/stats        simplex maths, SBP-ILR, NMF, softmax + temperature scaling, PELT, model JSON
 crates/cli          `repolens` binary (library crate name `repolens`): pipeline, report, manifest, diff
-python/repolens_eval  evaluation: ingest, synthetic corpus, grouped CV, OOD tests, metrics
+python/repolens_eval  evaluation: ingest, synthetic corpus, grouped CV, OOD tests, metrics, figures
+docs/figures/       evidence figures (PNG)
 fixtures/           human / AI-glue / hybrid source fixtures
 scripts/            make_histories.sh (synthetic git histories), demo.sh
 ```
@@ -128,6 +129,29 @@ test side) show ECE rising to 0.1–0.3: calibration does not transfer across di
 
 Manifest format: CSV or JSONL with `repo, path, label, language, generator`. Ingestion layout is
 `<root>/<human|ai_generated|hybrid>/<repo>/**` with an optional `generator.txt` per repo.
+
+## Evidence figures
+
+Regenerate with `python3 -m repolens_eval figures --fixtures fixtures --corpus <synth dir>
+--hybrid-repo <make_histories.sh output>/hybrid --out docs/figures` (`scripts/demo.sh` builds the
+inputs). Every plotted value comes from `repolens analyze --format json`, except the clone matrix,
+which runs zlib directly on function source.
+
+1. **Composition** ([`1_composition.png`](docs/figures/1_composition.png)): token budget of the
+   three human fixtures against the three AI-glue fixtures. The AI files give about 30% of tokens
+   to comments and 18% to guards; the human files give 0-4% to each.
+2. **Feature contrast** ([`2_feature_contrast.png`](docs/figures/2_feature_contrast.png)): eight
+   features over 96 synthetic files. Four separate the classes; three do not, and cloned share is
+   inverted because the synthetic human generator reuses four templates. The figure says so.
+3. **Clone matrix** ([`3_clone_matrix.png`](docs/figures/3_clone_matrix.png)): pairwise
+   compression distance between functions. The AI fixture shows the same five functions rewritten
+   for each entity (mean NCD 0.57 against 0.74 for the human fixture).
+4. **Style shift** ([`4_style_shift.png`](docs/figures/4_style_shift.png)): one file grown a
+   function per commit; guard and comment share step up at the first glue-style commit, which is
+   the commit the change-point detector reports.
+
+These show that the metrics move in the stated direction on code written to be typical of each
+style. They do not show that real AI code looks like this.
 
 ## Limitations and false-positive caveats
 
