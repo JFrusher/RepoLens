@@ -362,3 +362,29 @@ def slices(sl: dict, out: Path) -> Path:
     )
     fig.tight_layout(rect=(0, 0.02, 1, 0.94))
     return _save(fig, out, "12_calibration_slices")
+
+
+def outside(aucs: dict[str, dict[str, float]], out: Path) -> Path:
+    """Per outside-the-code signal: held-out AI-vs-human AUC against human-cohort drift AUCs."""
+    keys = sorted(aucs, key=lambda k: abs(aucs[k]["heldout_ai_vs_human"] - 0.5))
+    ys = np.arange(len(keys))
+    fig, ax = plt.subplots(figsize=(8, 7))
+    ax.axvline(0.5, color="#999999", lw=1)
+    ax.hlines(ys, 0.5, [aucs[k]["heldout_ai_vs_human"] for k in keys], color=AI, lw=2, alpha=0.5)
+    ax.scatter(
+        [aucs[k]["heldout_ai_vs_human"] for k in keys], ys, color=AI, s=40, zorder=3,
+        label="AI vs human, held-out",
+    )  # fmt: skip
+    drifts = (
+        ("eraA_vs_human_2019_22", "s", "human 2014-18"),
+        ("eraC_vs_human_2019_22", "^", "human 2023-24, no trailer"),
+    )
+    for col, mark, name in drifts:
+        xs = [aucs[k][col] for k in keys]
+        ax.scatter(xs, ys, marker=mark, color=HUMAN, s=22, zorder=3, label=f"drift: {name}")
+    ax.set_yticks(ys, [k.replace("_", " ") for k in keys], fontsize=8)
+    ax.set_xlabel("ROC-AUC (0.5 = no information)")
+    ax.legend(frameon=False, fontsize=8, loc="lower right")
+    ax.set_title("Signals from outside the code", loc="left", fontweight="bold", fontsize=10)
+    fig.tight_layout(rect=(0, 0.03, 1, 1))
+    return _save(fig, out, "13_outside_signals")
