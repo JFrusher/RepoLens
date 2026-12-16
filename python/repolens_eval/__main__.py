@@ -1,4 +1,4 @@
-"""`python -m repolens_eval <command>`: ingest, synth, cv, ood, figures."""
+"""`python -m repolens_eval <command>`: ingest, synth, cv, ood, figures, corpus."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import cv, manifest, synthetic
+from . import corpus, cv, manifest, synthetic
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -43,6 +43,12 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--hybrid-repo", required=True, help="git repo from scripts/make_histories.sh")
     s.add_argument("--out", required=True)
 
+    s = sub.add_parser(
+        "corpus", help="clone labelled real repos, verify labels via commit trailers"
+    )
+    s.add_argument("--repos", required=True, help="CSV with url,label,name")
+    s.add_argument("--out", required=True)
+
     a = p.parse_args(argv)
     if a.cmd == "ingest":
         rows = manifest.ingest_directory(a.root, a.out)
@@ -52,6 +58,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{len(rows)} files -> {Path(a.out) / 'manifest.csv'}")
     elif a.cmd == "cv":
         print(json.dumps(cv.cross_validate(a.manifest, a.workdir, a.folds, a.seed), indent=2))
+    elif a.cmd == "corpus":
+        for c in corpus.build(a.repos, a.out):
+            print(f"{c.name}: {c.label}, {c.commits} commits, {c.ai_trailer_share:.0%} AI trailers")
     elif a.cmd == "figures":
         from . import figures
 

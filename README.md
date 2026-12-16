@@ -153,6 +153,21 @@ which runs zlib directly on function source.
 These show that the metrics move in the stated direction on code written to be typical of each
 style. They do not show that real AI code looks like this.
 
+## Building a real labelled corpus
+
+```bash
+python3 -m repolens_eval corpus --repos repos.csv --out corpus   # repos.csv: url,label,name
+```
+
+Labels are checked against history, and a failed check raises: an `ai_generated` repo needs at
+least half its commits to carry an AI co-author or "generated with" trailer; a `human` repo needs
+no such trailer and a newest commit before 2022-12. This labels only *disclosed* AI authorship,
+so a model trained on it learns agentic-style disclosed code, not AI use in general.
+
+## License
+
+MIT.
+
 ## Limitations and false-positive caveats
 
 - **The prior is not validated.** Probabilities from `analyze` without `--model` are uncalibrated.

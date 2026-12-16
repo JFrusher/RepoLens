@@ -27,6 +27,9 @@ LANGUAGES = {
 }
 
 
+SKIPPED_DIRS = {".git", "node_modules", "vendor", "target", "dist", "build"}
+
+
 @dataclass(frozen=True)
 class Row:
     repo: str
@@ -90,7 +93,7 @@ def ingest_directory(root: str | Path, out: str | Path) -> list[Row]:
             generator = gen_file.read_text(encoding="utf-8").strip() if gen_file.exists() else ""
             for f in sorted(repo_dir.rglob("*")):
                 lang = LANGUAGES.get(f.suffix)
-                if f.is_file() and lang:
+                if f.is_file() and lang and not SKIPPED_DIRS & set(f.parts):
                     rows.append(Row(f"{label}/{repo_dir.name}", str(f), label, lang, generator))
     if not rows:
         raise ValueError(f"no source files found under {root}/{{{','.join(REGIMES)}}}/<repo>/")
