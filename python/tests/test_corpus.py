@@ -40,3 +40,20 @@ def test_human_label_needs_pre_2023_history_and_no_trailers(tmp_path):
     late = make_repo(tmp_path / "late", ["a"], "2024-01-01T00:00:00+0000")
     with pytest.raises(ValueError, match="human"):
         check_repo(late, "late", "human")
+
+
+def test_rev_column_pins_a_snapshot(tmp_path):
+    from repolens_eval.corpus import build
+
+    src = make_repo(tmp_path / "src", ["old", "new"], "2020-01-01T00:00:00+0000")
+    first = subprocess.run(
+        ["git", "-C", str(src), "rev-list", "--max-parents=0", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    csv_path = tmp_path / "r.csv"
+    csv_path.write_text(f"url,label,name,rev\n{src},human,snap,{first}\n")
+    (check,) = build(csv_path, tmp_path / "out")
+    assert check.head == first
+    assert check.commits == 1

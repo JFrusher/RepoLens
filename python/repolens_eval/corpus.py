@@ -1,6 +1,6 @@
 """Builds a labelled corpus of real repositories, with labels checked against git history.
 
-Input CSV columns: `url,label,name` (label is `human`, `hybrid` or `ai_generated`). Each repo is
+Input CSV columns: `url,label,name[,rev]` (rev pins a snapshot commit; label is `human`, `hybrid` or `ai_generated`). Each repo is
 cloned in
 full, then its commit trailers decide whether the label is believable:
 
@@ -99,6 +99,8 @@ def build(
             raise FileExistsError(f"{dest} already exists; remove it or choose another --out")
         dest.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(["git", "clone", "--quiet", s["url"], str(dest)], check=True)
+        if s.get("rev"):  # snapshot an active repo at a pinned commit, history intact
+            _git(dest, "checkout", "--quiet", s["rev"])
         checks.append(check_repo(dest, s["name"], s["label"], pre_ai_cutoff))
     (out / "corpus.json").write_text(json.dumps([asdict(c) for c in checks], indent=2))
     ingest_directory(out, out / "manifest.csv")

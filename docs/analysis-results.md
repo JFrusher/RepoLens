@@ -116,12 +116,32 @@ What this supports: the score separates AI-era projects from pre-2022 projects, 
 track per-file provenance or how much AI was used. Trailer share measures *disclosure*, so it may
 simply be a poor intensity proxy; and the AI-era projects may be AI-assisted throughout.
 
-What it cannot separate: (a) AI-assisted throughout, vs (b) project domain. About half of the
-AI-era repos are agent tooling by name versus none of the human repos, though within the AI-era
-repos the name has no effect (0.386 vs 0.379). The trailer-free 2023–24 cohort scores human-like
-(0.178), so "recent" alone is not the cause. A clean test needs pre-2022 human files inside an
-AI-era project; none of the 118 AI-era repos has even three such files, and the corpus has no
-agent-tooling human repos either.
+### Retest with human-written agent-tooling repos
+
+The open question was domain: half of the AI-era repos are agent tooling, none of the human ones.
+So `corpus/repos_agent_human.csv` adds 69 human repos from the same domain (chatbots, assistants,
+NLP/LLM and RL-agent libraries, bot frameworks), each pinned to its last commit before 2022-11-30
+(`rev` column; history kept, no trailers, labels verified by `check_repo`). 8 generated C header
+tables were dropped. Scored with style features only (repo-level logistic model fit on the matched
+corpus, out-of-fold for matched repos), so the git inputs cannot carry the result:
+
+| Contrast | AUC |
+|---|---|
+| human agent tooling vs other human (held-out 2019–22): does domain matter? | 0.59 |
+| AI-era agent tooling (n=95) vs human agent tooling (n=69) | **0.915** |
+| AI-era agent tooling vs non-tooling human | 0.897 |
+| same, Python only (28 vs 51) | 0.900 |
+| same, JavaScript only (30 vs 12) | 0.947 |
+
+Domain-matched human repos score human-like (full model P(AI) 0.140 vs 0.185 for other human, 0.393
+for AI-era held-out), and the human/AI-era separation does not shrink when domain is held fixed.
+**Project domain is not the explanation.**
+
+Left standing: AI-era projects are AI-assisted *throughout*, including files committed before the
+first trailer and commits without trailers. That fits all four checks above and the within-repo null,
+but it is not directly tested: it needs ground truth on which files were AI-written, which
+trailers do not give. The snapshot human repos are older and mostly Python (51 of 69), and domain
+was matched by repo-name keywords only.
 
 ## Git timeline
 
