@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 from scipy import stats
 from sklearn.ensemble import GradientBoostingClassifier, HistGradientBoostingClassifier
+from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score
 from sklearn.model_selection import StratifiedGroupKFold
 
@@ -472,7 +473,9 @@ def kinematics(cohort_roots: dict[str, Path], max_commits: int = 300) -> list[di
     return out
 
 
-def git_signal_aucs(kin: list[dict]) -> dict[str, dict[str, float]]:
+def git_signal_aucs(
+    kin: list[dict], keys: tuple[str, ...] = KINEMATIC_KEYS
+) -> dict[str, dict[str, float]]:
     """Per kinematic: AI-vs-human AUC (matched, held-out) and human-cohort drift AUCs.
 
     A usable signal separates AI from human in both corpora yet sits near 0.5 in the drift columns
@@ -486,7 +489,7 @@ def git_signal_aucs(kin: list[dict]) -> dict[str, dict[str, float]]:
         return float(roc_auc_score([1] * len(a) + [0] * len(b), np.r_[a, b]))
 
     out = {}
-    for k in KINEMATIC_KEYS:
+    for k in keys:
         ref = vals("heldout", "human", k)
         out[k] = {
             "matched_ai_vs_human": auc(
@@ -496,4 +499,118 @@ def git_signal_aucs(kin: list[dict]) -> dict[str, dict[str, float]]:
             "eraA_vs_human_2019_22": auc(vals("eraA", "human", k), ref),
             "eraC_vs_human_2019_22": auc(vals("eraC", "human", k), ref),
         }
+    return out
+
+
+def blame_ai_share(repo_dir: Path, ai_shas: set[str], rel: str) -> tuple[int, float]:
+    """(lines, share of the file's surviving lines introduced by AI-trailer commits)."""
+    out = _git(repo_dir, "blame", "--porcelain", "--", rel)
+    shas = re.findall(r"^([0-9a-f]{40}) \d+ \d+", out, re.MULTILINE)
+    return len(shas), sum(s in ai_shas for s in shas) / max(len(shas), 1)
+
+
+def file_ai_shares(
+    rows: list[dict], repos_root: Path, labels=("hybrid", "ai_generated")
+) -> list[dict]:
+    """Per-file disclosed-AI line share via git blame, for files of repos with the given labels.
+
+    This is the best ground truth the history gives, and it covers disclosed AI use only: a file
+    with share 0 is "no disclosed AI", not "certainly human".
+    """
+    out = []
+    for repo, rs in by_repo(rows).items():
+        label, name = repo.split("/", 1)
+        if label not in labels:
+            continue
+        rd = repos_root / label / name
+        ai_shas = {
+            sha
+            for sha, msg in (
+                e.split("\x01", 1)
+                for e in _git(rd, "log", "--format=%H%x01%B%x00").split("\x00")
+                if e.strip()
+            )
+            if TRAILER.search(msg)
+        }
+        for r in rs:
+            rel = r["path"].split(f"{name}/", 1)[-1]
+            n, share = blame_ai_share(rd, ai_shas, rel)
+            out.append(
+                {"repo": repo, "path": rel, "lines": n, "ai_share": share}
+                | {k: r[k] for k in ("p_ai_generated", "p_human", "p_hybrid", "language")}
+            )
+    return out
+
+
+def blame_test(files: list[dict], hi: float = 0.9, lo: float = 0.0, min_files: int = 3) -> dict:
+    """Within-repo: files that are (almost) entirely AI-trailer lines vs files with none.
+
+    Per repo, mean P(AI) of the two groups; one-sided Wilcoxon on the per-repo gaps, plus the
+    pooled within-repo AUC (P(AI) is demeaned per repo first).
+    """
+    gaps, centred, y = [], [], []
+    for repo in sorted({f["repo"] for f in files}):
+        fs = [f for f in files if f["repo"] == repo]
+        a = [f["p_ai_generated"] for f in fs if f["ai_share"] >= hi]
+        b = [f["p_ai_generated"] for f in fs if f["ai_share"] <= lo]
+        if min(len(a), len(b)) < min_files:
+            continue
+        gaps.append(np.mean(a) - np.mean(b))
+        m = np.mean(a + b)
+        centred += [v - m for v in a + b]
+        y += [1] * len(a) + [0] * len(b)
+    d = np.array(gaps)
+    rng = np.random.default_rng(0)
+    means = [rng.choice(d, len(d)).mean() for _ in range(5000)]
+    return {
+        "repos": len(d),
+        "files_ai": int(sum(y)),
+        "files_none": int(len(y) - sum(y)),
+        "mean_gap": float(d.mean()),
+        "ci95": [float(np.quantile(means, 0.025)), float(np.quantile(means, 0.975))],
+        "share_positive": float((d > 0).mean()),
+        "p_value": float(stats.wilcoxon(d, alternative="greater").pvalue),
+        "within_repo_auc": float(roc_auc_score(y, centred)),
+    }
+
+
+def outside_model(
+    rows: list[dict], keys: tuple[str, ...], n_boot: int = 1000, seed: int = 0
+) -> dict[str, float | list[float]]:
+    """Logistic model on outside-the-code signals: fit on matched AI-vs-human, test on held-out.
+
+    Signals are log1p-transformed and standardised on the training cohort. Reports held-out AUC
+    with a repo-bootstrap CI, and the score's drift AUC for each human-only cohort against
+    held-out human repos (0.5 means the score does not see the cohort as AI-like).
+    """
+
+    def xy(cohort: str, labels: tuple[str, ...]):
+        sel = [r for r in rows if r["cohort"] == cohort and r["label"] in labels]
+        x = np.log1p(np.array([[r[k] for k in keys] for r in sel]))
+        return x, np.array([r["label"] == "ai_generated" for r in sel], int)
+
+    xtr, ytr = xy("matched", ("human", "ai_generated"))
+    mu, sd = xtr.mean(0), xtr.std(0) + 1e-9
+    clf = LogisticRegression(C=0.3, max_iter=1000).fit((xtr - mu) / sd, ytr)
+
+    def score(x):
+        return clf.decision_function((x - mu) / sd)
+
+    xte, yte = xy("heldout", ("human", "ai_generated"))
+    s = score(xte)
+    rng = np.random.default_rng(seed)
+    boots = []
+    for _ in range(n_boot):
+        i = rng.integers(0, len(s), len(s))
+        if 0 < yte[i].sum() < len(i):
+            boots.append(roc_auc_score(yte[i], s[i]))
+    out: dict = {
+        "heldout_auc": float(roc_auc_score(yte, s)),
+        "heldout_auc_ci95": [float(np.percentile(boots, 2.5)), float(np.percentile(boots, 97.5))],
+    }
+    ref = s[yte == 0]
+    for cohort in ("eraA", "eraC", "agh"):
+        x, _ = xy(cohort, ("human",))
+        c = score(x)
+        out[f"drift_{cohort}"] = float(roc_auc_score([1] * len(c) + [0] * len(ref), np.r_[c, ref]))
     return out

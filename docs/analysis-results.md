@@ -176,3 +176,61 @@ small or lack a regime.
 - Style evidence, not proof of provenance. Do not use it to accuse an individual.
 
 Figures: `docs/figures/analysis/5..12_*.png`.
+
+## Labelling which files the AI wrote (blame)
+
+`file_ai_shares` runs `git blame` on every file of the hybrid and AI repos and counts the share of
+surviving lines introduced by a trailer commit. The result is too thin to use as ground truth:
+only 16 of 5,869 hybrid files and 15 of 5,927 AI files have share ≥ 0.9, from 2 repos each, and
+almost every file (99%) has share 0. Trailers mark the commits where an agent was disclosed, but
+the lines survive under later human or undisclosed commits, or the history was squashed. The
+`blame_test` on those 2 repos per class is not interpretable (hybrid gap −0.012, AI gap +0.049,
+within-repo AUC 0.48 and 0.59, n = 2). Share 0 means "no disclosed AI", never "certainly human".
+No label file is shipped.
+
+## Signals from outside the code
+
+`python/repolens_eval/outside.py` reads 22 signals per repo from `git log --numstat` and
+`git ls-files` (speed, message style, commit rhythm, repo makeup). Trailer lines are stripped from
+commit bodies first, because the labels are defined by them (the unstripped `body_share` scored
+AUC 1.00 on held-out, a pure label leak). 390 repos: matched, held-out, eraA, eraC, agh.
+
+Univariate AUC, AI vs human (matched / held-out), with drift AUC of each human-only cohort against
+held-out human 2019-22 (eraA 2014-18, eraC 2023-24 trailer-free):
+
+| Signal | matched | held-out | eraA | eraC |
+|---|---|---|---|---|
+| subject_len_mean | 0.96 | 0.98 | 0.53 | 0.37 |
+| body_share | 0.88 | 0.97 | 0.56 | 0.47 |
+| commits_per_active_day | 0.86 | 0.85 | 0.53 | 0.52 |
+| markdown_share | 0.89 | 0.84 | 0.36 | 0.46 |
+| conventional_share | 0.85 | 0.83 | 0.42 | 0.56 |
+| lines_per_commit_median | 0.88 | 0.81 | 0.54 | 0.48 |
+| test_file_share | 0.73 | 0.75 | 0.44 | 0.44 |
+| lines_per_active_day | 0.77 | 0.68 | 0.37 | 0.48 |
+| authors | 0.21 | 0.32 | 0.49 | 0.42 |
+| night_share, hour_entropy, weekend_share | 0.4-0.6 | 0.35-0.68 | 0.4-0.5 | 0.4-0.5 |
+
+Held-out AUC of a logistic model fit on matched (repo-bootstrap CI), with drift AUC of its score
+on human-only cohorts (0.5 = not AI-like):
+
+| Feature set | held-out AUC | eraA | eraC | agh |
+|---|---|---|---|---|
+| all 21 | 0.977 (0.927-1.000) | 0.44 | 0.46 | 0.21 |
+| message style (6) | 0.999 (0.992-1.000) | 0.49 | 0.44 | 0.69 |
+| speed (8) | 0.936 (0.865-0.983) | 0.46 | 0.47 | 0.27 |
+| makeup (4) | 0.892 (0.800-0.962) | 0.47 | 0.53 | 0.15 |
+| rhythm (3) | 0.579 (0.420-0.721) | 0.43 | 0.49 | 0.23 |
+
+What this says, and does not:
+- Yes, there is strong correlation with AI outside the code. Speed and message style separate AI
+  repos far better than the code-style model does (repo-level held-out 0.76), and 2023-24
+  trailer-free human repos are not scored AI-like, so it is not just "recent".
+- Message style is not independent of the label. The commits that carry the trailer are the ones
+  an agent wrote, message included; long subjects and bodies are what agent commits look like.
+  The 0.69 drift on agh (human agent-tooling repos) shows it partly tracks tooling-project norms.
+- Day-of-week and hour-of-day rhythm carry nothing (CI spans 0.5).
+- Agent config files (CLAUDE.md, AGENTS.md, ...) are present in 0% of human, 63-75% of hybrid and
+  71-80% of AI repos; a direct marker, not used in the model.
+- n is 56 held-out repos; the 0.999 is an upper bound on a label-adjacent signal, not a detector.
+  Not combined with the code-style model, and not added to the shipped CLI.
