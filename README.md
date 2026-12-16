@@ -8,8 +8,10 @@ runtime: everything is deterministic parsing and statistics.
 > **Read this first.** Output is a statistical signal about *style*, not proof of authorship.
 > The built-in model is a **hand-set prior that has not been validated on real-world data**.
 > The cross-validation numbers below come from a **synthetic corpus of caricatures** and say
-> nothing about real repositories. On a first real corpus the model scores **chance level**
-> (macro ROC-AUC 0.47); see [docs/real-corpus-results.md](docs/real-corpus-results.md).
+> nothing about real repositories. On a first real corpus the model scored **chance level**
+> (macro ROC-AUC 0.47, [docs/real-corpus-results.md](docs/real-corpus-results.md)); on a larger
+> corpus matched for language and size it reaches a modest **0.64**
+> ([docs/matched-corpus-results.md](docs/matched-corpus-results.md)). Era is still confounded.
 
 ## Quick start
 
@@ -96,7 +98,7 @@ reported but are not classifier inputs.**
   monotone loss (tested). Archetypes are anchored on the prior `H`; per-file weights come from
   convex (simplex-constrained) inference. Four archetypes: hand-crafted domain logic, standard
   boilerplate, LLM-synthesised glue, agentic patchwork.
-- **Classifier.** Multinomial softmax on archetype weights, class-balanced, L2-regularised, then
+- **Classifier.** Multinomial softmax on the archetype weights and the normalised features, class-balanced, L2-regularised, then
   **temperature scaling** fit on held-out calibration repositories (within each regime, every 4th
   repo by sorted name starting at the second; each regime needs ≥2 repos so both splits have it,
   else training errors).
@@ -173,8 +175,8 @@ MIT.
 
 ## Limitations and false-positive caveats
 
-- **The prior failed its first real test** (chance-level AUC, comment signal inverted), so
-  probabilities from `analyze` without `--model` should not be used for decisions.
+- **The prior failed its first real test** (chance-level AUC on an unmatched corpus). Use
+  `--model models/matched-v1.json`, and even then treat 0.64 AUC as weak evidence about a file.
 - **Formulaic human code** (generated stubs, strict house style, framework boilerplate, teaching
   code) looks like AI glue. **Heavily edited AI code** looks human. Both are expected.
 - **Small samples.** Naming entropy and the rank-based alignment statistics are biased low/noisy

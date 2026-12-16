@@ -86,6 +86,7 @@ def ingest_directory(root: str | Path, out: str | Path) -> list[Row]:
     An optional `generator.txt` inside a repo directory names the tool that produced it.
     """
     root = Path(root)
+    real_root = root.resolve()  # a file reached through a symlink resolves elsewhere: skip it
     rows: list[Row] = []
     for label in REGIMES:
         for repo_dir in sorted(p for p in (root / label).glob("*") if p.is_dir()):
@@ -95,8 +96,9 @@ def ingest_directory(root: str | Path, out: str | Path) -> list[Row]:
                 lang = LANGUAGES.get(f.suffix)
                 if (
                     f.is_file()
+                    and f.resolve() == real_root / f.relative_to(root)
                     and lang
-                    and f.stat().st_size
+                    and f.read_text(errors="ignore").strip()
                     and not SKIPPED_DIRS.intersection(f.parts)
                 ):
                     rows.append(Row(f"{label}/{repo_dir.name}", str(f), label, lang, generator))

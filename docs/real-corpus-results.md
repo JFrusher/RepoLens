@@ -1,5 +1,8 @@
 # First results on real repositories
 
+> Superseded by [matched-corpus-results.md](matched-corpus-results.md): the comment-signal
+> inversion below was a language/project-type confound.
+
 Corpus: `corpus/repos.csv`, built with `python3 -m repolens_eval corpus` (labels verified from
 commit trailers). 34 analysable repos: 19 human (archived, last commit before 2022-12),
 5 hybrid (2-30% of commits carry an AI trailer), 10 AI-generated (55-100% of commits). Python,
