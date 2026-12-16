@@ -1,0 +1,163 @@
+# RepoLens
+
+A forensic codebase analyzer. It decomposes a repository into structural, compositional,
+topological and git-kinematic features, estimates whether the code looks **human-written**,
+**AI-generated** or **hybrid**, and reports refactoring and risk findings. There is no LLM at
+runtime: everything is deterministic parsing and statistics.
+
+> **Read this first.** Output is a statistical signal about *style*, not proof of authorship.
+> The built-in model is a **hand-set prior that has not been validated on real-world data**.
+> The cross-validation numbers below come from a **synthetic corpus of caricatures** and say
+> nothing about real repositories. Train on labelled data of your own before trusting a number.
+
+## Quick start
+
+```bash
+cargo build --release
+target/release/repolens analyze path/to/repo                     # markdown report
+target/release/repolens analyze path/to/repo --format json --out report.json
+target/release/repolens analyze path/to/repo --model model.json  # trained model
+target/release/repolens diff path/to/repo --base main            # style/structure drift vs HEAD
+scripts/demo.sh /tmp/repolens-demo                               # histories + CV, end to end
+```
+
+| command | purpose |
+|---|---|
+| `analyze <path> [--model] [--format json\|markdown\|table] [--out] [--max-commits]` | full report |
+| `train --manifest m.csv --out-model model.json` | fit archetypes + classifier from a labelled manifest |
+| `predict --manifest m.csv --model model.json --out p.jsonl` | per-file probabilities (used by the eval package) |
+| `diff <path> [--base HEAD~1] [--model] [--format] [--out]` | files whose style or structure moved between a base revision and HEAD |
+
+Errors print as `error: ...` and exit 1. There are no silent fallbacks: a missing model file,
+a manifest with a missing regime, or an unparsable path is an error.
+
+## Layout
+
+```
+crates/core-parser  tree-sitter parsing (Python, JS, TS/TSX, Rust, Go, Java, C, C++) -> per-file counts + per-function metrics
+crates/features     file features, redundancy/clones, topology, git kinematics, naming entropy
+crates/stats        simplex maths, SBP-ILR, NMF, softmax + temperature scaling, PELT, model JSON
+crates/cli          `repolens` binary (library crate name `repolens`): pipeline, report, manifest, diff
+python/repolens_eval  evaluation: ingest, synthetic corpus, grouped CV, OOD tests, metrics
+fixtures/           human / AI-glue / hybrid source fixtures
+scripts/            make_histories.sh (synthetic git histories), demo.sh
+```
+
+**Python bridge.** I chose a JSON/CSV bridge over pyo3: the CLI is the single implementation, and
+`python/repolens_eval` drives it through `train` / `predict` / `analyze --format json`. There is
+one code path, no ABI matrix, and numpy/scipy/sklearn are used only for evaluation.
+
+## What is measured
+
+**1. Composition (a 6-part simplex).** Every leaf token is assigned to one of
+`[logic, boilerplate, guard, comment, literal, import]`. Comments weigh their word count,
+literals weigh 1, punctuation is boilerplate. A *guard* is an assertion, a handler clause
+(`except`/`catch`/`finally`), or an `if` with no `else` whose only statement is an early exit.
+Derived: guard-to-logic ratio, error-handling uniformity `p·(1−H₂(p))` (rewards *consistently
+wrapping* functions, not merely consistent ones), comment-vs-cognitive-complexity alignment
+(Spearman ρ and rank-tercile mutual information), ABC metrics, and glue-orchestrator prevalence
+(≥3 calls, at most one non-guard condition, little arithmetic, assignments ≤ calls).
+
+**2. Redundancy.** NCD (zlib, best level) and Jaccard similarity of identifier- and literal-blind
+AST-subtree shingles, found through an inverted index (posting cap 64) over cross-file,
+same-language functions of ≥5 lines / ≥20 nodes (Jaccard ≥ 0.6, NCD ≤ 0.6), merged by union-find
+into consolidation clusters with file and line. Also: identifier naming-template entropy
+(normalised by a 4-bit cap), and line-length / nesting / Halstead-volume variation.
+
+**3. Topology.** A name-resolved call graph and a path-suffix-resolved import graph: fan-in/out,
+call depth (iterative DFS), zero-in-degree **orphan** ratio (unexported, non-exempt functions
+with no callers), and the spectrum of the normalised Laplacian `L = I − D^{-1/2} A D^{-1/2}` of
+the file graph (capped at 1200 nodes; truncation is flagged in the report).
+
+**4. Git kinematics.** First-parent history, per-file composition trajectories, Goh–Barabási
+burstiness `B = (σ−μ)/(σ+μ)` of inter-commit gaps, diff-size quantiles, and add-then-patch churn
+(a file touched again within 3 commits).
+
+The 16-feature vector used by the classifier (all in [0,1]): the six parts, `guard_to_logic`
+(`x/(1+x)`), error uniformity, comment alignment (`(ρ+1)/2`), glue prevalence, naming entropy,
+line-length CV, nesting variance, Halstead CV, clone fraction, orphan ratio. **Git features are
+reported but are not classifier inputs.**
+
+## Mathematical notes
+
+- **Closure and zeros.** `closure(x) = x/Σx`. Zeros are removed by multiplicative replacement
+  with `δ = 0.65/total` clamped to `[1e-6, 1e-2]`: zeros become `δ`, non-zeros are shrunk by
+  `1 − Σδ` so the composition still sums to one and ratios between non-zero parts are preserved
+  (property-tested: positivity, sum-to-one, ratio preservation).
+- **SBP-ILR.** Coordinates come from a sequential binary partition. For a split of parts into
+  groups `R` (size r) and `S` (size s): `z = √(rs/(r+s)) · ln(g(x_R)/g(x_S))`. The partition is
+  `(logic,guard | rest)`, `(logic | guard)`, `(boilerplate,import | comment,literal)`,
+  `(boilerplate | import)`, `(comment | literal)`. The basis Ψ is validated at construction
+  (`ΨΨᵀ = I`), and tests check orthonormality, the ILR round trip, and isometry with the
+  Aitchison distance.
+- **NMF archetypes.** Lee–Seung multiplicative updates on the (non-negative) feature matrix,
+  monotone loss (tested). Archetypes are anchored on the prior `H`; per-file weights come from
+  convex (simplex-constrained) inference. Four archetypes: hand-crafted domain logic, standard
+  boilerplate, LLM-synthesised glue, agentic patchwork.
+- **Classifier.** Multinomial softmax on archetype weights, class-balanced, L2-regularised, then
+  **temperature scaling** fit on held-out calibration repositories (every 4th repo by sorted
+  name; training needs ≥4 repos and all three regimes in both the fitting and calibration splits,
+  else it errors).
+- **Change points (PELT).** Per-file ILR trajectories; cost is the multivariate normal mean-shift
+  cost with a robust (MAD) noise scale floored at 0.1; penalty `2·d·ln n`; minimum segment 2;
+  trajectories need ≥6 versions. Reported with commit SHA, magnitude (Euclidean in ILR), and the
+  dominant CLR part.
+- **Risk.** `risk = (1−p_human) × (1 − (1−c)(1−h)(1−s))` with `c = cog/(cog+15)`,
+  `h = churn/(churn+10)`, `s = min(1, sinks/2)`; high ≥ 0.5, medium ≥ 0.25.
+
+## Evaluation
+
+```bash
+export REPOLENS_BIN=$PWD/target/release/repolens PYTHONPATH=python
+python3 -m repolens_eval synth  --out data --repos-per-class 12
+python3 -m repolens_eval cv     --manifest data/manifest.csv --workdir work
+python3 -m repolens_eval ood    --manifest data/manifest.csv --workdir work --by language
+python3 -m repolens_eval ood    --manifest data/manifest.csv --workdir work --by generator
+python3 -m repolens_eval ingest --root my_corpus --out my_manifest.csv   # my_corpus/<label>/<repo>/**
+```
+
+Splits are always **by repository** (StratifiedGroupKFold), and a leak check raises if a repo
+appears on both sides. Metrics: one-vs-rest ROC-AUC and PR-AUC per regime and macro, top-label
+ECE, accuracy, Brier, and a repository-level bootstrap CI.
+
+Synthetic corpus, 12 repos/class, 4 folds: macro ROC-AUC ≈ 0.93–0.95 (95% CI ≈ 0.87–0.98), hybrid
+is the weakest class (ROC-AUC ≈ 0.86), ECE ≈ 0.09. **These repos are generated by templates that
+the prior was tuned against, so this is a plumbing test, not a performance claim.** OOD runs
+(hold out one language, or one synthetic "generator" dialect with a disjoint human subset in the
+test side) show ECE rising to 0.1–0.3: calibration does not transfer across distributions.
+
+Manifest format: CSV or JSONL with `repo, path, label, language, generator`. Ingestion layout is
+`<root>/<human|ai_generated|hybrid>/<repo>/**` with an optional `generator.txt` per repo.
+
+## Limitations and false-positive caveats
+
+- **The prior is not validated.** Probabilities from `analyze` without `--model` are uncalibrated.
+- **Formulaic human code** (generated stubs, strict house style, framework boilerplate, teaching
+  code) looks like AI glue. **Heavily edited AI code** looks human. Both are expected.
+- **Small samples.** Naming entropy and the rank-based alignment statistics are biased low/noisy
+  for files with few functions; tiny repos should be read as "insufficient evidence".
+- **Call and import resolution is name-based.** No type information, no rename tracking across
+  commits; ambiguous names (>8 candidates) are dropped.
+- **Orphans** ignore dynamic dispatch, reflection, decorators/registries and callers outside the
+  analysed tree. Treat them as review candidates, never as safe deletions.
+- **Language coverage.** `.h` is parsed as C. Files in other languages are not analysed.
+- **Style shifts are per file** and need ≥6 versions. A file that simply grows can show a small
+  secondary shift (the `make_histories.sh` hybrid history shows one at magnitude 0.93 next to the
+  real one at 3.02). Magnitude, not mere presence, is the signal. Squash-merged or rebased history
+  hides real transitions.
+- **Authorship regimes are about style, not provenance.** A formatter, a linter autofix or a
+  codemod will move the composition just like a model would.
+- **The Laplacian spectrum is truncated** at 1200 file nodes; the report flags it.
+
+## Development
+
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+ruff format --check python && ruff check python
+REPOLENS_BIN=$PWD/target/release/repolens python3 -m pytest
+```
+
+Property tests (proptest) cover multiplicative replacement, ILR round trip/isometry, basis
+orthonormality, PELT ordering and NMF monotonicity.

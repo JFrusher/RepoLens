@@ -1,0 +1,32 @@
+[package]
+name = "repolens-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "repolens"
+path = "src/lib.rs"
+
+[[bin]]
+name = "repolens"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+csv.workspace = true
+git2.workspace = true
+ignore.workspace = true
+rayon.workspace = true
+repolens-core-parser.workspace = true
+repolens-features.workspace = true
+repolens-stats.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

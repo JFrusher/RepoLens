@@ -1,0 +1,53 @@
+"""`python -m repolens_eval <command>`: ingest, synth, cv, ood."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from . import cv, manifest, synthetic
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="repolens-eval", description=__doc__)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("ingest", help="build a manifest from root/<label>/<repo>/ directories")
+    s.add_argument("--root", required=True)
+    s.add_argument("--out", required=True)
+
+    s = sub.add_parser("synth", help="generate the synthetic demo corpus and its manifest")
+    s.add_argument("--out", required=True)
+    s.add_argument("--repos-per-class", type=int, default=8)
+    s.add_argument("--files-per-repo", type=int, default=4)
+    s.add_argument("--seed", type=int, default=0)
+
+    s = sub.add_parser("cv", help="repository-grouped k-fold cross-validation")
+    s.add_argument("--manifest", required=True)
+    s.add_argument("--workdir", required=True)
+    s.add_argument("--folds", type=int, default=5)
+    s.add_argument("--seed", type=int, default=0)
+
+    s = sub.add_parser("ood", help="leave-one-language/generator-out evaluation")
+    s.add_argument("--manifest", required=True)
+    s.add_argument("--workdir", required=True)
+    s.add_argument("--by", choices=["language", "generator"], required=True)
+
+    a = p.parse_args(argv)
+    if a.cmd == "ingest":
+        rows = manifest.ingest_directory(a.root, a.out)
+        print(f"{len(rows)} files from {len({r.repo for r in rows})} repositories -> {a.out}")
+    elif a.cmd == "synth":
+        rows = synthetic.generate(a.out, a.repos_per_class, a.files_per_repo, a.seed)
+        print(f"{len(rows)} files -> {Path(a.out) / 'manifest.csv'}")
+    elif a.cmd == "cv":
+        print(json.dumps(cv.cross_validate(a.manifest, a.workdir, a.folds, a.seed), indent=2))
+    else:
+        print(json.dumps(cv.leave_group_out(a.manifest, a.by, a.workdir), indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

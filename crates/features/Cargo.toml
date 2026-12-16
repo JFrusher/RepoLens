@@ -1,0 +1,19 @@
+[package]
+name = "repolens-features"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+flate2.workspace = true
+git2.workspace = true
+nalgebra.workspace = true
+repolens-core-parser.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
