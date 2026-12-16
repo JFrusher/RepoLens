@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import corpus, cv, manifest, synthetic, univariate
+from . import corpus, cv, manifest, run_analysis, synthetic, univariate
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -48,9 +48,27 @@ def main(argv: list[str] | None = None) -> int:
     )
     s.add_argument("--repos", required=True, help="CSV with url,label,name")
     s.add_argument("--out", required=True)
+    s.add_argument(
+        "--allow-post-2022-human",
+        action="store_true",
+        help="skip the pre-2022 check for human repos (they then only mean 'no AI trailers')",
+    )
 
     s = sub.add_parser("univariate", help="per-feature ROC-AUC, human vs ai_generated, by language")
     s.add_argument("--root", required=True, help="corpus dir with human/ and ai_generated/")
+
+    s = sub.add_parser("stats", help="run the statistical analyses and draw their figures")
+    for flag in (
+        "oof-dir",
+        "heldout",
+        "era-a",
+        "era-c",
+        "matched-root",
+        "lolo",
+        "unmatched",
+        "out",
+    ):
+        s.add_argument(f"--{flag}", required=True)
 
     a = p.parse_args(argv)
     if a.cmd == "ingest":
@@ -61,6 +79,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{len(rows)} files -> {Path(a.out) / 'manifest.csv'}")
     elif a.cmd == "cv":
         print(json.dumps(cv.cross_validate(a.manifest, a.workdir, a.folds, a.seed), indent=2))
+    elif a.cmd == "stats":
+        run_analysis.run(
+            *map(Path, (a.oof_dir, a.heldout, a.era_a, a.era_c, a.matched_root, a.lolo)),
+            Path(a.unmatched),
+            Path(a.out),
+        )
     elif a.cmd == "univariate":
         rows = univariate.collect(a.root)
         groups = {"all": None, "python": {"python"}, "js_ts": {"javascript", "typescript", "tsx"}}
@@ -68,7 +92,9 @@ def main(argv: list[str] | None = None) -> int:
             json.dumps({g: univariate.feature_aucs(rows, ls) for g, ls in groups.items()}, indent=1)
         )
     elif a.cmd == "corpus":
-        for c in corpus.build(a.repos, a.out):
+        for c in corpus.build(
+            a.repos, a.out, None if a.allow_post_2022_human else corpus.PRE_AI_CUTOFF
+        ):
             print(f"{c.name}: {c.label}, {c.commits} commits, {c.ai_trailer_share:.0%} AI trailers")
     elif a.cmd == "figures":
         from . import figures

@@ -11,7 +11,9 @@ runtime: everything is deterministic parsing and statistics.
 > nothing about real repositories. On a first real corpus the model scored **chance level**
 > (macro ROC-AUC 0.47, [docs/real-corpus-results.md](docs/real-corpus-results.md)); on a larger
 > corpus matched for language and size it reaches a modest **0.64**
-> ([docs/matched-corpus-results.md](docs/matched-corpus-results.md)). Era is still confounded.
+> ([docs/matched-corpus-results.md](docs/matched-corpus-results.md)). Era is still confounded. A frozen held-out set
+> scores 0.62 per file and 0.74 per repository, with permutation, era-placebo and ablation tests in
+> [docs/analysis-results.md](docs/analysis-results.md).
 
 ## Quick start
 

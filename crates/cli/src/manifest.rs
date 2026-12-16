@@ -7,6 +7,7 @@
 use crate::pipeline::{SourceFile, analyze_sources};
 use crate::prior::default_model;
 use anyhow::{Context, Result, bail, ensure};
+use repolens_features::FEATURE_NAMES;
 use repolens_stats::{Model, REGIMES, TrainConfig, TrainRow};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -154,6 +155,7 @@ pub fn predict(manifest: &Path, model_path: &Path, out: &Path) -> Result<usize> 
         let line = serde_json::json!({
             "repo": r.repo, "path": r.path, "label": r.label, "language": r.language, "generator": r.generator,
             "p_human": f.probs[0], "p_ai_generated": f.probs[1], "p_hybrid": f.probs[2],
+            "features": FEATURE_NAMES.iter().zip(&f.vector).collect::<std::collections::BTreeMap<_, _>>(),
         });
         writeln!(w, "{line}")?;
     }

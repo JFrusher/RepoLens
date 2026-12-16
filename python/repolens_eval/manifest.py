@@ -80,6 +80,14 @@ def assert_repo_disjoint(train: Iterable[Row], test: Iterable[Row]) -> None:
         raise ValueError(f"repositories leak across the split: {sorted(shared)[:5]}")
 
 
+def _has_utf8_text(f: Path) -> bool:
+    """True for a UTF-8 file with non-whitespace content (the Rust side rejects other encodings)."""
+    try:
+        return bool(f.read_text(encoding="utf-8").strip())
+    except UnicodeDecodeError:
+        return False
+
+
 def ingest_directory(root: str | Path, out: str | Path) -> list[Row]:
     """Builds a manifest from `root/<label>/<repo>/**/<source files>`.
 
@@ -98,7 +106,7 @@ def ingest_directory(root: str | Path, out: str | Path) -> list[Row]:
                     f.is_file()
                     and f.resolve() == real_root / f.relative_to(root)
                     and lang
-                    and f.read_text(errors="ignore").strip()
+                    and _has_utf8_text(f)
                     and not SKIPPED_DIRS.intersection(f.parts)
                 ):
                     rows.append(Row(f"{label}/{repo_dir.name}", str(f), label, lang, generator))

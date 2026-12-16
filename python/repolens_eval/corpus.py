@@ -51,7 +51,9 @@ def _git(repo: Path, *args: str) -> str:
     return out.stdout
 
 
-def check_repo(repo: Path, name: str, label: str) -> RepoCheck:
+def check_repo(
+    repo: Path, name: str, label: str, pre_ai_cutoff: int | None = PRE_AI_CUTOFF
+) -> RepoCheck:
     """Counts AI trailers over all commits and enforces the label's rule."""
     messages = _git(repo, "log", "--format=%B%x00").split("\x00")
     messages = [m for m in messages if m.strip()]
@@ -69,7 +71,7 @@ def check_repo(repo: Path, name: str, label: str) -> RepoCheck:
         raise ValueError(
             f"{name}: labelled hybrid but trailer share is {share:.0%} over {len(messages)} commits"
         )
-    if label == "human" and (share > 0 or newest >= PRE_AI_CUTOFF):
+    if label == "human" and (share > 0 or (pre_ai_cutoff is not None and newest >= pre_ai_cutoff)):
         raise ValueError(
             f"{name}: labelled human but has AI trailers ({share:.0%}) or post-2022 commits"
         )
@@ -78,7 +80,9 @@ def check_repo(repo: Path, name: str, label: str) -> RepoCheck:
     )
 
 
-def build(repos_csv: str | Path, out: str | Path) -> list[RepoCheck]:
+def build(
+    repos_csv: str | Path, out: str | Path, pre_ai_cutoff: int | None = PRE_AI_CUTOFF
+) -> list[RepoCheck]:
     out = Path(out)
     with open(repos_csv, newline="", encoding="utf-8") as f:
         specs = list(csv.DictReader(f))
@@ -95,7 +99,7 @@ def build(repos_csv: str | Path, out: str | Path) -> list[RepoCheck]:
             raise FileExistsError(f"{dest} already exists; remove it or choose another --out")
         dest.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(["git", "clone", "--quiet", s["url"], str(dest)], check=True)
-        checks.append(check_repo(dest, s["name"], s["label"]))
+        checks.append(check_repo(dest, s["name"], s["label"], pre_ai_cutoff))
     (out / "corpus.json").write_text(json.dumps([asdict(c) for c in checks], indent=2))
     ingest_directory(out, out / "manifest.csv")
     return checks

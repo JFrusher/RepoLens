@@ -51,8 +51,8 @@ def _analyze(path: Path) -> dict:
     return json.loads(out.stdout)
 
 
-def _save(fig: plt.Figure, out: Path, name: str, caption: str = "") -> Path:
-    fig.text(0.01, -0.02, f"{caption}\n{NOTE}".strip(), fontsize=7, color="#555555", va="top")
+def _save(fig: plt.Figure, out: Path, name: str, caption: str = "", note: str = NOTE) -> Path:
+    fig.text(0.01, -0.02, f"{caption}\n{note}".strip(), fontsize=7, color="#555555", va="top")
     path = out / f"{name}.png"
     fig.savefig(path, bbox_inches="tight")
     plt.close(fig)
