@@ -1,7 +1,8 @@
 """Builds a labelled corpus of real repositories, with labels checked against git history.
 
 Input CSV columns: `url,label,name[,rev]`; label is `human`, `hybrid` or `ai_generated`, and rev
-pins a snapshot commit. Each repo is cloned in full, then its commit trailers decide whether the label is believable:
+pins a snapshot commit. Each repo is cloned in full, then its commit trailers decide whether
+the label is believable:
 
 - `ai_generated`: at least MIN_AI_SHARE of commits carry an AI co-author or "generated with"
   trailer.
